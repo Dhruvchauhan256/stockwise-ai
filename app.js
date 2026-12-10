@@ -414,8 +414,12 @@ function showToast(message, type = 'success') {
   setTimeout(() => el.remove(), 3500);
 }
 
-function toggleSidebar() {
-  document.getElementById('sidebar').classList.toggle('open');
+function toggleSidebar(forceState) {
+  const sidebar = document.getElementById('sidebar');
+  const backdrop = document.getElementById('sidebarBackdrop');
+  const isOpen = typeof forceState === 'boolean' ? forceState : !sidebar.classList.contains('open');
+  sidebar.classList.toggle('open', isOpen);
+  if (backdrop) backdrop.classList.toggle('show', isOpen);
 }
 
 function navigateTo(view) {
@@ -431,7 +435,7 @@ function navigateTo(view) {
   document.querySelectorAll('.view-section').forEach(el => el.classList.toggle('active', el.id === `view-${view}`));
   document.getElementById('pageTitle').textContent = VIEW_META[view][0];
   document.getElementById('pageSubtitle').textContent = VIEW_META[view][1];
-  document.getElementById('sidebar').classList.remove('open');
+  toggleSidebar(false);
   renderCurrentView();
 }
 

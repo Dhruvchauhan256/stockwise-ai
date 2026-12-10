@@ -10,7 +10,7 @@
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.3/dist/jspdf.plugin.autotable.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=5" />
+  <link rel="stylesheet" href="styles.css?v=6" />
 </head>
 <body>
 
@@ -140,6 +140,7 @@
 
   <!-- MAIN APPLICATION SHELL (ChatGPT-Style) -->
   <div id="appShell" class="app-shell">
+    <div id="sidebarBackdrop" class="sidebar-backdrop" onclick="toggleSidebar(false)"></div>
     <!-- Sidebar -->
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-brand">
@@ -222,7 +223,7 @@
             <div class="text-muted" id="pageSubtitle" style="font-size: 0.76rem;">Inventory Management, Business Analytics &amp; ML Demand Forecasting</div>
           </div>
         </div>
-        <div class="d-flex align-items-center gap-2">
+        <div class="d-flex align-items-center gap-2 topbar-actions">
           <select id="topRoleSwitcher" class="form-select form-select-sm w-auto no-print fw-semibold" onchange="requestRoleSwitch(this.value)" title="Switch Role (Requires Login)">
             <option value="admin">Switch: Admin (Owner)</option>
             <option value="staff">Switch: Staff</option>
@@ -634,7 +635,7 @@
               <strong>How Restock Advice Works:</strong>
               StockWise AI checks your <strong>current stock + incoming orders</strong> against your <strong>daily sales speed &amp; supplier delivery time</strong>, and recommends the exact quantity to order.
             </div>
-            <div class="d-flex align-items-center gap-2">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
               <label class="small fw-semibold mb-0">Order Cycle (Days):</label>
               <input type="number" id="repReviewPeriodInput" class="form-control form-control-sm" style="width: 70px;" min="1" max="60" value="7" />
               <button class="btn btn-sm btn-outline-dark" onclick="updateReplenishmentReviewPeriod()">Apply</button>
