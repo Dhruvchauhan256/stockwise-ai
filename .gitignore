@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.local
+.vercel
+.neon
+ml/.venv/
+ml/**/__pycache__/
+ml/saved_models/*.joblib
+ml/saved_models/*.json

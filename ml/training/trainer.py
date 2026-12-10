@@ -1,0 +1,232 @@
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, Any, List, Optional
+import joblib
+import numpy as np
+import pandas as pd
+
+from ml.data.loader import load_sales_records
+from ml.preprocessing.cleaner import preprocess_sales_series
+from ml.features.engineering import engineer_features, FEATURE_COLUMNS
+from ml.models.forecasters import (
+    MovingAverageBaseline,
+    build_random_forest,
+    build_hist_gradient_boosting,
+)
+from ml.evaluation.metrics import compute_metrics, chronological_split
+
+SAVED_DIR = Path(__file__).resolve().parent.parent / "saved_models"
+SAVED_DIR.mkdir(parents=True, exist_ok=True)
+MODEL_VERSION = "v2.0-sklearn"
+
+
+def _artifact_path(product_id: str) -> Path:
+    safe_id = "".join(ch for ch in product_id if ch.isalnum() or ch in ("-", "_"))
+    return SAVED_DIR / f"{safe_id}.joblib"
+
+
+def _meta_path(product_id: str) -> Path:
+    safe_id = "".join(ch for ch in product_id if ch.isalnum() or ch in ("-", "_"))
+    return SAVED_DIR / f"{safe_id}.meta.json"
+
+
+def train_and_evaluate_product(product_id: str, records: List[Dict[str, Any]]) -> Dict[str, Any]:
+    raw_df = load_sales_records(records)
+    clean_df, prep_summary = preprocess_sales_series(raw_df)
+
+    if clean_df.empty:
+        raise ValueError(f"No valid historical sales records found for product '{product_id}'.")
+
+    feat_df, feature_cols = engineer_features(clean_df)
+    history_days = len(clean_df)
+    is_cold_start = history_days < 14
+
+    data_range = {
+        "start_date": clean_df["sale_date"].min().strftime("%Y-%m-%d"),
+        "end_date": clean_df["sale_date"].max().strftime("%Y-%m-%d"),
+        "history_days": history_days,
+    }
+
+    trained_at = datetime.now(timezone.utc).isoformat()
+
+    if is_cold_start:
+        model = MovingAverageBaseline(window=7).fit(feat_df[feature_cols], feat_df["units_sold"])
+        preds = model.predict(feat_df[feature_cols])
+        metrics = compute_metrics(feat_df["units_sold"], preds)
+        selected_name = "Moving Average (Cold-Start <14d)"
+        val_benchmarks = [
+            {"model": "Moving Average (Baseline)", **metrics, "split": "in-sample (<14d)", "status": "Active Primary (Cold-Start)"}
+        ]
+        test_benchmarks = val_benchmarks
+        residual_rmse = max(1.0, metrics["rmse"])
+    else:
+        train_df, val_df, test_df = chronological_split(feat_df)
+        X_train, y_train = train_df[feature_cols], train_df["units_sold"]
+        X_val, y_val = val_df[feature_cols], val_df["units_sold"]
+        X_test, y_test = test_df[feature_cols], test_df["units_sold"]
+
+        candidates = [
+            ("Moving Average (Baseline)", MovingAverageBaseline(window=7)),
+            ("RandomForestRegressor", build_random_forest()),
+            ("HistGradientBoostingRegressor", build_hist_gradient_boosting()),
+        ]
+
+        val_benchmarks = []
+        test_benchmarks = []
+        best_val_rmse = float("inf")
+        selected_name = "Moving Average (Baseline)"
+
+        for name, mdl in candidates:
+            mdl.fit(X_train, y_train)
+            val_preds = mdl.predict(X_val)
+            val_m = compute_metrics(y_val, val_preds)
+
+            test_preds = mdl.predict(X_test)
+            test_m = compute_metrics(y_test, test_preds)
+
+            val_benchmarks.append({"model": name, **val_m})
+            test_benchmarks.append({"model": name, **test_m})
+
+            # CRITICAL: Select best model ONLY using Validation RMSE (never Test set)
+            if name != "Moving Average (Baseline)" and val_m["rmse"] < best_val_rmse:
+                best_val_rmse = val_m["rmse"]
+                selected_name = name
+
+        # Also allow Moving Average if it beats ML models on validation
+        ma_val = next(b for b in val_benchmarks if b["model"] == "Moving Average (Baseline)")
+        if ma_val["rmse"] < best_val_rmse:
+            selected_name = "Moving Average (Baseline)"
+
+        # Refit selected & all models on full clean feature history for deployment
+        builders = {
+            "Moving Average (Baseline)": lambda: MovingAverageBaseline(window=7),
+            "RandomForestRegressor": build_random_forest,
+            "HistGradientBoostingRegressor": build_hist_gradient_boosting,
+        }
+        model = builders[selected_name]().fit(feat_df[feature_cols], feat_df["units_sold"])
+
+        # Mark statuses on held-out Test benchmarks
+        for tb in test_benchmarks:
+            if tb["model"] == "Moving Average (Baseline)":
+                tb["status"] = "Active Primary" if selected_name == tb["model"] else "Baseline / Cold-Start"
+            elif tb["model"] == selected_name:
+                tb["status"] = "Active Primary"
+            else:
+                tb["status"] = "Active Challenger"
+
+        selected_test = next(b for b in test_benchmarks if b["model"] == selected_name)
+        residual_rmse = max(0.8, selected_test["rmse"])
+
+    metadata = {
+        "product_id": product_id,
+        "model_name": selected_name,
+        "model_version": MODEL_VERSION,
+        "training_date": trained_at,
+        "features": feature_cols,
+        "data_range": data_range,
+        "preprocessing_summary": prep_summary,
+        "validation_metrics": val_benchmarks,
+        "test_metrics": test_benchmarks,
+        "residual_rmse": residual_rmse,
+        "is_cold_start": is_cold_start,
+    }
+
+    joblib.dump({"model": model, "clean_tail": clean_df.tail(60)}, _artifact_path(product_id))
+    _meta_path(product_id).write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    return metadata
+
+
+def load_model_metadata(product_id: str) -> Optional[Dict[str, Any]]:
+    mp = _meta_path(product_id)
+    if not mp.exists():
+        return None
+    return json.loads(mp.read_text(encoding="utf-8"))
+
+
+def generate_forecast(
+    product_id: str,
+    records: List[Dict[str, Any]],
+    horizon: int = 7,
+    requested_model: str = "auto",
+) -> Dict[str, Any]:
+    raw_df = load_sales_records(records)
+    clean_df, prep_summary = preprocess_sales_series(raw_df)
+    if clean_df.empty:
+        raise ValueError(f"No historical sales data available for '{product_id}' to generate a forecast.")
+
+    # Train & persist if no saved model or if requested_model overrides or data grew
+    meta = load_model_metadata(product_id)
+    if meta is None or meta["data_range"]["history_days"] != len(clean_df):
+        meta = train_and_evaluate_product(product_id, records)
+
+    feat_df, feature_cols = engineer_features(clean_df)
+    is_cold_start = len(clean_df) < 14
+
+    if is_cold_start or requested_model == "auto":
+        active_model_name = meta["model_name"]
+        bundle = joblib.load(_artifact_path(product_id))
+        model = bundle["model"]
+    else:
+        # Train requested model variant on full history if user explicitly picked one in UI
+        model_map = {
+            "Random Forest": ("RandomForestRegressor", build_random_forest),
+            "RandomForestRegressor": ("RandomForestRegressor", build_random_forest),
+            "Gradient Boosting": ("HistGradientBoostingRegressor", build_hist_gradient_boosting),
+            "HistGradientBoostingRegressor": ("HistGradientBoostingRegressor", build_hist_gradient_boosting),
+            "Moving Average": ("MovingAverageBaseline", lambda: MovingAverageBaseline(window=7)),
+        }
+        chosen_key, builder = model_map.get(requested_model, (meta["model_name"], build_random_forest))
+        active_model_name = chosen_key
+        model = builder().fit(feat_df[feature_cols], feat_df["units_sold"])
+
+    recent = clean_df.tail(14)
+    hist_x = [d.strftime("%m-%d") for d in recent["sale_date"]]
+    hist_y = [int(round(v)) for v in recent["units_sold"]]
+
+    rolling_units = list(clean_df["units_sold"].astype(float).values)
+    last_date = clean_df["sale_date"].max()
+    total_hist_len = len(clean_df)
+    rmse = float(meta.get("residual_rmse", 1.5))
+
+    fut_x, fut_y, fut_upper, fut_lower = [], [], [], []
+    for d in range(1, horizon + 1):
+        next_date = last_date + pd.Timedelta(days=d)
+        dow = int(next_date.dayofweek)
+        month = int(next_date.month)
+        is_weekend = 1 if dow in (5, 6) else 0
+        lag_1 = rolling_units[-1]
+        lag_7 = rolling_units[-7] if len(rolling_units) >= 7 else lag_1
+        lag_14 = rolling_units[-14] if len(rolling_units) >= 14 else lag_7
+        roll_7 = float(np.mean(rolling_units[-7:]))
+        roll_30 = float(np.mean(rolling_units[-30:]))
+        trend_idx = float(total_hist_len + d) / max(1.0, float(total_hist_len))
+
+        row_X = np.array([[lag_1, lag_7, lag_14, roll_7, roll_30, dow, month, is_weekend, 0, trend_idx]])
+        pred = float(np.clip(model.predict(row_X)[0], 0.0, None))
+        rolling_units.append(pred)
+
+        rounded = int(round(pred))
+        # 95% confidence interval widening with forecast horizon
+        margin = max(1, int(round(1.96 * rmse * np.sqrt(1.0 + d * 0.05))))
+        fut_x.append(next_date.strftime("%m-%d"))
+        fut_y.append(rounded)
+        fut_upper.append(rounded + margin)
+        fut_lower.append(max(0, rounded - margin))
+
+    return {
+        "activeModel": active_model_name,
+        "modelVersion": meta["model_version"],
+        "isColdStart": is_cold_start,
+        "histX": hist_x,
+        "histY": hist_y,
+        "futX": fut_x,
+        "futY": fut_y,
+        "futUpper": fut_upper,
+        "futLower": fut_lower,
+        "residualStd": round(rmse, 2),
+        "dataRange": meta["data_range"],
+        "preprocessingSummary": prep_summary,
+        "testMetrics": meta["test_metrics"],
+        "validationMetrics": meta["validation_metrics"],
+    }

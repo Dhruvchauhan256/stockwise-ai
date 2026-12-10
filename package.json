@@ -1,0 +1,17 @@
+{
+  "name": "stockwise-ai-ui",
+  "version": "1.0.0",
+  "private": true,
+  "description": "StockWise AI — Inventory, POS, Analytics & ML Demand Forecasting Workspace backed by MySQL",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node -e \"const {execSync}=require('child_process');['server.js','app.js','api/bootstrap.js','api/forecast.js','api/categories.js','api/products.js','api/suppliers.js','api/purchases.js','api/sales.js','api/returns.js','api/inventory.js','api/replenishment.js','api/analytics.js','api/reports.js','api/auth.js','api/_lib/db.js','api/_lib/forecast.js','api/_lib/replenishment.js','api/_lib/security.js','api/_lib/http.js'].forEach(f=>execSync('node --check '+f));console.log('Build check passed');\""
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "dotenv": "^16.4.7",
+    "jsonwebtoken": "^9.0.3",
+    "mysql2": "^3.26.5"
+  }
+}
