@@ -204,7 +204,7 @@ async function requireAuth(req, res, sql, allowedRoles = null, checkCsrf = true)
   applySecurityHeaders(res);
   if (!applyCors(req, res)) return null;
 
-  const apiLimit = checkApiRateLimit(req);
+  const apiLimit = await checkApiRateLimit(req, sql);
   if (!apiLimit.allowed) {
     res.statusCode = 429;
     res.setHeader('Retry-After', String(apiLimit.retrySec));
@@ -245,14 +245,52 @@ function pruneAttempts() {
   }
 }
 
-function getClientKey(req, email = '') {
-  const ip = req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'local';
-  return `${ip}:${String(email).toLowerCase()}`;
+function getClientIp(req) {
+  return req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'local';
 }
 
-function checkApiRateLimit(req) {
+function getClientKey(req, email = '') {
+  return `${getClientIp(req)}:${String(email).toLowerCase()}`;
+}
+
+function isDemoModeEnabled() {
+  const isProd = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production';
+  if (isProd) return process.env.DEMO_MODE === 'true';
+  return process.env.DEMO_MODE !== 'false';
+}
+
+async function incrementSharedCounter(sql, rlKey, windowMs) {
+  const windowSec = Math.max(1, Math.floor(windowMs / 1000));
+  const rows = await sql`
+    INSERT INTO rate_limits (rl_key, count, window_start)
+    VALUES (${rlKey}, 1, NOW())
+    ON CONFLICT (rl_key) DO UPDATE SET
+      count = CASE
+        WHEN EXTRACT(EPOCH FROM (NOW() - rate_limits.window_start)) >= ${windowSec} THEN 1
+        ELSE rate_limits.count + 1
+      END,
+      window_start = CASE
+        WHEN EXTRACT(EPOCH FROM (NOW() - rate_limits.window_start)) >= ${windowSec} THEN NOW()
+        ELSE rate_limits.window_start
+      END
+    RETURNING count, GREATEST(1, CEIL(${windowSec} - EXTRACT(EPOCH FROM (NOW() - window_start))))::int AS retry_sec
+  `;
+  return {
+    count: Number(rows[0]?.count || 1),
+    retrySec: Number(rows[0]?.retry_sec || 1)
+  };
+}
+
+async function checkApiRateLimit(req, sql = null) {
+  const key = `api:${getClientKey(req, 'api')}`;
+  if (sql) {
+    const res = await incrementSharedCounter(sql, key, API_WINDOW_MS);
+    if (res.count > MAX_API_PER_MIN) {
+      return { allowed: false, retrySec: res.retrySec };
+    }
+    return { allowed: true };
+  }
   pruneAttempts();
-  const key = getClientKey(req, 'api');
   const now = Date.now();
   const cur = apiRequests.get(key);
   if (!cur || now - cur.firstAt > API_WINDOW_MS) {
@@ -267,10 +305,26 @@ function checkApiRateLimit(req) {
   return { allowed: true };
 }
 
-function checkRateLimit(req, email = '') {
+async function checkRateLimit(req, email = '', sql = null) {
+  const key = `login:${getClientKey(req, email)}`;
+  const ipKey = `login:${getClientKey(req, '*')}`;
+  if (sql) {
+    const windowSec = Math.max(1, Math.floor(WINDOW_MS / 1000));
+    const rows = await sql`
+      SELECT rl_key, count, GREATEST(1, CEIL(${windowSec} - EXTRACT(EPOCH FROM (NOW() - window_start))))::int AS retry_sec
+      FROM rate_limits
+      WHERE rl_key IN (${key}, ${ipKey})
+        AND EXTRACT(EPOCH FROM (NOW() - window_start)) < ${windowSec}
+    `;
+    for (const r of rows) {
+      const limit = r.rl_key === ipKey ? MAX_ATTEMPTS * 3 : MAX_ATTEMPTS;
+      if (Number(r.count) >= limit) {
+        return { allowed: false, retrySec: Number(r.retry_sec || 1) };
+      }
+    }
+    return { allowed: true };
+  }
   pruneAttempts();
-  const key = getClientKey(req, email);
-  const ipKey = getClientKey(req, '*');
   for (const k of [key, ipKey]) {
     const entry = loginAttempts.get(k);
     const limit = k === ipKey ? MAX_ATTEMPTS * 3 : MAX_ATTEMPTS;
@@ -282,9 +336,18 @@ function checkRateLimit(req, email = '') {
   return { allowed: true };
 }
 
-function recordFailedLogin(req, email = '') {
+async function recordFailedLogin(req, email = '', sql = null) {
+  const key = `login:${getClientKey(req, email)}`;
+  const ipKey = `login:${getClientKey(req, '*')}`;
+  if (sql) {
+    await Promise.all([
+      incrementSharedCounter(sql, key, WINDOW_MS),
+      incrementSharedCounter(sql, ipKey, WINDOW_MS)
+    ]);
+    return;
+  }
   const now = Date.now();
-  for (const k of [getClientKey(req, email), getClientKey(req, '*')]) {
+  for (const k of [key, ipKey]) {
     const cur = loginAttempts.get(k);
     if (!cur || now - cur.firstAt > WINDOW_MS) {
       loginAttempts.set(k, { count: 1, firstAt: now });
@@ -294,8 +357,34 @@ function recordFailedLogin(req, email = '') {
   }
 }
 
-function clearFailedLogins(req, email = '') {
-  loginAttempts.delete(getClientKey(req, email));
+async function clearFailedLogins(req, email = '', sql = null) {
+  const key = `login:${getClientKey(req, email)}`;
+  if (sql) {
+    await sql`DELETE FROM rate_limits WHERE rl_key = ${key}`;
+    return;
+  }
+  loginAttempts.delete(key);
+}
+
+async function logAuditEvent(sql, { req = null, user = null, action, targetType = '', targetId = '', details = '' }) {
+  try {
+    const ip = req ? getClientIp(req) : '';
+    await sql`
+      INSERT INTO audit_logs (actor_id, actor_email, actor_role, action, target_type, target_id, ip_address, details)
+      VALUES (
+        ${user?.id ? Number(user.id) : null},
+        ${String(user?.email || '').slice(0, 191)},
+        ${String(user?.role || '').slice(0, 32)},
+        ${String(action || '').slice(0, 100)},
+        ${String(targetType || '').slice(0, 64)},
+        ${String(targetId || '').slice(0, 128)},
+        ${String(ip).slice(0, 64)},
+        ${String(details || '').slice(0, 500)}
+      )
+    `;
+  } catch (_) {
+    // Never fail business requests if audit table write fails
+  }
 }
 
 function applySecurityHeaders(res) {
@@ -325,6 +414,8 @@ module.exports = {
   applyCors,
   verifyCsrf,
   requireAuth,
+  isDemoModeEnabled,
+  logAuditEvent,
   checkRateLimit,
   checkApiRateLimit,
   recordFailedLogin,

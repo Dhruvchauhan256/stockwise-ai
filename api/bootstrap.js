@@ -1,6 +1,6 @@
 const { ensureSchemaAndSeed, loadFullState } = require('./_lib/db');
 const { readJsonBody, sendJson, handleApiError } = require('./_lib/http');
-const { getAuthenticatedDbUser, requireAuth, sanitizeUser } = require('./_lib/security');
+const { getAuthenticatedDbUser, requireAuth, sanitizeUser, isDemoModeEnabled } = require('./_lib/security');
 
 module.exports = async function handler(req, res) {
   try {
@@ -9,7 +9,7 @@ module.exports = async function handler(req, res) {
       const sessionUser = await getAuthenticatedDbUser(req, sql);
 
       if (!sessionUser) {
-        const demoRows = process.env.DEMO_MODE === 'false'
+        const demoRows = !isDemoModeEnabled()
           ? []
           : await sql`SELECT id, name, email, role, status, note FROM users WHERE status = 'Active' ORDER BY id ASC LIMIT 3`;
         return sendJson(res, 200, {

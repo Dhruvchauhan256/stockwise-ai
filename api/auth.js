@@ -9,7 +9,9 @@ const {
   requireAuth,
   checkRateLimit,
   recordFailedLogin,
-  clearFailedLogins
+  clearFailedLogins,
+  isDemoModeEnabled,
+  logAuditEvent
 } = require('./_lib/security');
 
 module.exports = async function handler(req, res) {
@@ -93,7 +95,7 @@ module.exports = async function handler(req, res) {
     }
 
     if (action === 'demo') {
-      if (process.env.DEMO_MODE === 'false') {
+      if (!isDemoModeEnabled()) {
         return sendJson(res, 403, { ok: false, error: 'Demo login is disabled in production.' });
       }
       const userId = Number(body.userId);
@@ -103,6 +105,7 @@ module.exports = async function handler(req, res) {
       }
       const user = sanitizeUser(rows[0]);
       setSessionCookie(res, user);
+      await logAuditEvent(sql, { req, user, action: 'demo_signin', targetType: 'user', targetId: user.id });
       return sendJson(res, 200, { ok: true, user });
     }
 
@@ -114,7 +117,7 @@ module.exports = async function handler(req, res) {
         return sendJson(res, 400, { ok: false, error: 'Email and password are required.' });
       }
 
-      const limit = checkRateLimit(req, email);
+      const limit = await checkRateLimit(req, email, sql);
       if (!limit.allowed) {
         res.setHeader('Retry-After', String(limit.retrySec));
         return sendJson(res, 429, { ok: false, error: `Too many failed login attempts. Try again in ${limit.retrySec}s.` });
@@ -126,7 +129,8 @@ module.exports = async function handler(req, res) {
         WHERE LOWER(email) = ${email}
       `;
       if (!rows.length || !verifyPassword(password, rows[0].password)) {
-        recordFailedLogin(req, email);
+        await recordFailedLogin(req, email, sql);
+        await logAuditEvent(sql, { req, user: { email }, action: 'signin_failed', targetType: 'user', details: 'Invalid credentials' });
         return sendJson(res, 401, { ok: false, error: 'Invalid email or password.' });
       }
       if (rows[0].status !== 'Active') {
@@ -137,9 +141,10 @@ module.exports = async function handler(req, res) {
         await sql`UPDATE users SET password = ${hashPassword(password)} WHERE id = ${rows[0].id}`;
       }
 
-      clearFailedLogins(req, email);
+      await clearFailedLogins(req, email, sql);
       const user = sanitizeUser(rows[0]);
       setSessionCookie(res, user);
+      await logAuditEvent(sql, { req, user, action: 'signin_success', targetType: 'user', targetId: user.id });
       return sendJson(res, 200, { ok: true, user });
     }
 

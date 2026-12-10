@@ -262,8 +262,13 @@ async function ensureSchemaAndSeed(forceReset = false) {
 
   if (!forceReset) {
     try {
-      const fastCheck = await sql`SELECT COUNT(*)::int AS cnt FROM document_sequences`;
-      if (Number(fastCheck[0]?.cnt || 0) >= 6) {
+      const fastCheck = await sql`
+        SELECT
+          (SELECT COUNT(*)::int FROM document_sequences) AS seq_cnt,
+          to_regclass('public.rate_limits') AS rl_tbl,
+          to_regclass('public.audit_logs') AS al_tbl
+      `;
+      if (Number(fastCheck[0]?.seq_cnt || 0) >= 6 && fastCheck[0]?.rl_tbl && fastCheck[0]?.al_tbl) {
         schemaInitialized = true;
         return sql;
       }
@@ -498,6 +503,28 @@ async function ensureSchemaAndSeed(forceReset = false) {
     prefix VARCHAR(16) NOT NULL,
     last_number INT NOT NULL DEFAULT 0
   )`;
+
+  // 18. rate_limits (shared PostgreSQL rate limiting across serverless instances)
+  await sql`CREATE TABLE IF NOT EXISTS rate_limits (
+    rl_key VARCHAR(255) PRIMARY KEY,
+    count INT NOT NULL DEFAULT 1,
+    window_start TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`;
+
+  // 19. audit_logs (security & administrative audit trail)
+  await sql`CREATE TABLE IF NOT EXISTS audit_logs (
+    id SERIAL PRIMARY KEY,
+    actor_id INT NULL,
+    actor_email VARCHAR(191) DEFAULT '',
+    actor_role VARCHAR(32) DEFAULT '',
+    action VARCHAR(100) NOT NULL,
+    target_type VARCHAR(64) DEFAULT '',
+    target_id VARCHAR(128) DEFAULT '',
+    ip_address VARCHAR(64) DEFAULT '',
+    details TEXT DEFAULT '',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`;
+  await getPool().query('CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs (created_at DESC)');
 
   await sql`
     INSERT INTO document_sequences (doc_type, prefix, last_number) VALUES
