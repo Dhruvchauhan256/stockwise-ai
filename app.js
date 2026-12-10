@@ -1833,7 +1833,7 @@ async function handleReplenishApproveSubmit(event) {
       body: { action: 'approve', productId, suggestedQty, approvedQty, reason }
     });
     bootstrap.Modal.getOrCreateInstance(document.getElementById('replenishReviewModal')).hide();
-    await refreshStateFromServer();
+    await hydrateFromDatabase();
     await renderReplenishment();
     showToast(`Approved & created Pending PO ${res.poId} for ${res.approvedQty} units (${formatInr(res.estimatedCost)}).`, 'success');
   } catch (err) {

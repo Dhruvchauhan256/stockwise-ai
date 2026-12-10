@@ -52,7 +52,7 @@ module.exports = async function handler(req, res) {
 
     const dbProds = new Map();
     for (const [productId, reqQty] of qtyByProd.entries()) {
-      const rows = await sql`SELECT id, name, stock, selling_price, cost_price FROM products WHERE id = ${productId} AND is_active = TRUE AND status = 'Active'`;
+      const rows = await sql`SELECT id, name, stock, selling_price, cost_price FROM products WHERE id = ${productId} AND is_active = 1 AND status = 'Active'`;
       if (!rows.length) {
         return sendJson(res, 404, { ok: false, error: `Active product ${productId} not found.` });
       }
