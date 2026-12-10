@@ -38,9 +38,11 @@ def engineer_features(df: pd.DataFrame) -> Tuple[pd.DataFrame, List[str]]:
     work["promo_int"] = work["promo_flag"].astype(int)
     work["trend_idx"] = np.arange(len(work), dtype=float) / max(1, len(work))
 
-    # Drop initial rows without lag_1 and backfill remaining early lags cleanly
+    # Strictly causal (past-only) fill: never use bfill() or full-series y.mean()
+    # Drop row 0 (no lag_1 exists) and fill remaining early lags using only past expanding mean
     work = work.iloc[1:].copy() if len(work) > 1 else work.copy()
+    past_only_mean = shifted.expanding(min_periods=1).mean().loc[work.index].fillna(0.0)
     for col in ["lag_1", "lag_7", "lag_14", "roll_7", "roll_30"]:
-        work[col] = work[col].bfill().fillna(float(y.mean()) if len(y) else 0.0)
+        work[col] = work[col].fillna(past_only_mean)
 
     return work, FEATURE_COLUMNS

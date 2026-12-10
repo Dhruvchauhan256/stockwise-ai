@@ -3,10 +3,26 @@ import numpy as np
 import pandas as pd
 
 
-def preprocess_sales_series(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+def fit_cleaner_stats(train_series: pd.DataFrame) -> Dict[str, float]:
+    """Fit imputation median and IQR outlier upper bound strictly on training rows."""
+    non_stockout = train_series.loc[
+        (~train_series["is_stockout_period"]) & (train_series["units_sold"].notna()),
+        "units_sold",
+    ]
+    fallback_median = float(non_stockout.median()) if len(non_stockout) else 0.0
+    filled_train = train_series["units_sold"].ffill().fillna(fallback_median)
+    q1 = float(filled_train.quantile(0.25)) if len(filled_train) else 0.0
+    q3 = float(filled_train.quantile(0.75)) if len(filled_train) else 0.0
+    iqr = max(float(q3 - q1), 1.0)
+    upper_bound = float(q3 + 2.5 * iqr)
+    return {"fallback_median": fallback_median, "upper_bound": upper_bound}
+
+
+def preprocess_sales_series(df: pd.DataFrame, train_ratio: float = 0.70) -> Tuple[pd.DataFrame, Dict[str, Any]]:
     """
     Clean, validate, deduplicate, reindex missing dates, flag outliers,
     and identify stockout periods without treating stockouts as zero demand.
+    Imputation medians and outlier bounds are fitted ONLY on the chronological training prefix.
     """
     if df.empty:
         return df.copy(), {"raw_rows": 0, "clean_rows": 0, "missing_dates_filled": 0, "stockout_days": 0, "outliers_clipped": 0}
@@ -49,29 +65,27 @@ def preprocess_sales_series(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, A
     merged["stockout_flag"] = merged["stockout_flag"].fillna(False).astype(bool)
     merged["data_source"] = merged["data_source"].fillna("actual")
 
-    # 4. Stockout-period identification:
-    # Explicit stockout_flag OR >=3 consecutive zero-sale days after active history -> impute with rolling median
-    # instead of treating stockout periods as zero customer demand.
+    # 4. Stockout-period identification (causal streak)
     is_zero = merged["units_sold"].fillna(0) == 0
     zero_streak = is_zero.groupby((~is_zero).cumsum()).cumsum()
     inferred_stockout = (zero_streak >= 3) & (merged["units_sold"].notna())
     merged["is_stockout_period"] = merged["stockout_flag"] | inferred_stockout
 
-    non_stockout_demand = merged.loc[~merged["is_stockout_period"] & merged["units_sold"].notna(), "units_sold"]
-    fallback_median = float(non_stockout_demand.median()) if len(non_stockout_demand) else 0.0
+    # Fit cleaner statistics strictly on the chronological training prefix (prevent val/test leakage)
+    n_total = len(merged)
+    train_end = max(1, int(n_total * train_ratio)) if n_total >= 14 else n_total
+    stats = fit_cleaner_stats(merged.iloc[:train_end])
+    fallback_median = stats["fallback_median"]
+    upper_bound = stats["upper_bound"]
 
-    # Fill missing dates with forward/rolling mean (not blind 0)
+    # Fill missing dates strictly causally (forward-fill + past rolling median + train fallback)
     merged["units_sold"] = merged["units_sold"].ffill().fillna(fallback_median)
     merged.loc[merged["is_stockout_period"], "units_sold"] = np.nan
-    roll_est = merged["units_sold"].rolling(window=7, min_periods=1).median()
-    merged["units_sold"] = merged["units_sold"].fillna(roll_est).fillna(fallback_median)
+    past_roll_est = merged["units_sold"].shift(1).rolling(window=7, min_periods=1).median()
+    merged["units_sold"] = merged["units_sold"].fillna(past_roll_est).fillna(fallback_median)
     merged["revenue"] = merged["revenue"].fillna(0.0)
 
-    # 5. Outlier investigation & gentle IQR upper winsorization
-    q1 = merged["units_sold"].quantile(0.25)
-    q3 = merged["units_sold"].quantile(0.75)
-    iqr = max(float(q3 - q1), 1.0)
-    upper_bound = float(q3 + 2.5 * iqr)
+    # 5. Outlier winsorization using training-only IQR upper bound
     outliers_clipped = int((merged["units_sold"] > upper_bound).sum())
     merged["units_sold"] = merged["units_sold"].clip(lower=0.0, upper=upper_bound)
 

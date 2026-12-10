@@ -517,7 +517,8 @@ async function ensureSchemaAndSeed(forceReset = false) {
     ['purchase_orders', 'po_number', 'VARCHAR(32) NULL'],
     ['sales', 'invoice_number', 'VARCHAR(32) NULL'],
     ['inventory_transactions', 'tx_number', 'VARCHAR(32) NULL'],
-    ['sales_returns', 'return_number', 'VARCHAR(32) NULL']
+    ['sales_returns', 'return_number', 'VARCHAR(32) NULL'],
+    ['sales_returns', 'processed_by', 'INT NULL']
   ];
   for (const [tbl, col, def] of colDefs) {
     await getPool().query(`ALTER TABLE ${tbl} ADD COLUMN IF NOT EXISTS ${col} ${def}`);

@@ -33,13 +33,6 @@ module.exports = async function handler(req, res) {
       return sendJson(res, 400, { ok: false, error: 'Tax must be between 0% and 28%.' });
     }
 
-    if (idempotencyKey) {
-      const dup = await sql`SELECT id FROM sales WHERE idempotency_key = ${idempotencyKey}`;
-      if (dup.length) {
-        return sendJson(res, 409, { ok: false, error: `Duplicate sale submission blocked (Invoice ${dup[0].id}).` });
-      }
-    }
-
     const qtyByProd = new Map();
     for (const item of items) {
       const pid = String(item.productId || '').trim();
@@ -48,24 +41,6 @@ module.exports = async function handler(req, res) {
         return sendJson(res, 400, { ok: false, error: 'Each cart item must have a valid productId and integer qty > 0.' });
       }
       qtyByProd.set(pid, (qtyByProd.get(pid) || 0) + q);
-    }
-
-    const dbProds = new Map();
-    for (const [productId, reqQty] of qtyByProd.entries()) {
-      const rows = await sql`SELECT id, name, stock, selling_price, cost_price FROM products WHERE id = ${productId} AND is_active = 1 AND status = 'Active'`;
-      if (!rows.length) {
-        return sendJson(res, 404, { ok: false, error: `Active product ${productId} not found.` });
-      }
-      if (Number(rows[0].stock) < reqQty) {
-        return sendJson(res, 400, { ok: false, error: `Insufficient stock for ${rows[0].name} (Available: ${rows[0].stock}).` });
-      }
-      dbProds.set(productId, {
-        id: rows[0].id,
-        name: rows[0].name,
-        stock: Number(rows[0].stock),
-        sellingPrice: Number(rows[0].selling_price),
-        costPrice: Number(rows[0].cost_price)
-      });
     }
 
     const invId = `INV-${Date.now().toString().slice(-6)}`;
@@ -77,84 +52,138 @@ module.exports = async function handler(req, res) {
     const userName = `${actorUser.name} (${actorUser.role})`;
     const actorRole = actorUser.role.toUpperCase();
 
-    let subtotal = 0;
-    let totalCost = 0;
-    const normalizedItems = items.map(item => {
-      const p = dbProds.get(String(item.productId).trim());
-      const q = Number(item.qty);
-      subtotal += q * p.sellingPrice;
-      totalCost += q * p.costPrice;
-      return { productId: p.id, name: p.name, qty: q, unitPrice: p.sellingPrice, unitCost: p.costPrice };
-    });
-
-    const discountAmount = Number(((subtotal * discountPct) / 100).toFixed(2));
-    const taxableAmount = subtotal - discountAmount;
-    const taxAmount = Number(((taxableAmount * taxPct) / 100).toFixed(2));
-    const total = Number((taxableAmount + taxAmount).toFixed(2));
-    const profit = Number((taxableAmount - totalCost).toFixed(2));
-
     let txSeq = Number(Date.now().toString().slice(-6));
     const newTransactions = [];
     const updatedStocks = {};
-    const runningStock = new Map(Array.from(dbProds.entries()).map(([id, p]) => [id, p.stock]));
 
-    const invoiceNumber = await sql.transaction(async tx => {
-      const invNum = await nextSequenceCode(tx, 'sale');
-      await tx`
-        INSERT INTO sales (
-          id, invoice_number, sale_date, user_name, user_id, subtotal, discount_pct, discount_amount,
-          tax_pct, tax_amount, payment_method, total, profit, idempotency_key
-        ) VALUES (
-          ${invId}, ${invNum}, ${nowStr.slice(0, 10)}, ${userName}, ${actorUser.id}, ${subtotal}, ${discountPct}, ${discountAmount},
-          ${taxPct}, ${taxAmount}, ${paymentMethod}, ${total}, ${profit}, ${idempotencyKey}
-        )
-      `;
+    let txResult;
+    try {
+      txResult = await sql.transaction(async tx => {
+        if (idempotencyKey) {
+          const dup = await tx`SELECT id FROM sales WHERE idempotency_key = ${idempotencyKey}`;
+          if (dup.length) {
+            const err = new Error(`Duplicate sale submission blocked (Invoice ${dup[0].id}).`);
+            err.statusCode = 409;
+            throw err;
+          }
+        }
 
-      for (const item of normalizedItems) {
-        const prevBal = runningStock.get(item.productId);
-        const newBal = prevBal - item.qty;
-        runningStock.set(item.productId, newBal);
-        updatedStocks[item.productId] = newBal;
+        const dbProds = new Map();
+        const sortedProductIds = Array.from(qtyByProd.keys()).sort();
+        for (const productId of sortedProductIds) {
+          const reqQty = qtyByProd.get(productId);
+          const rows = await tx`
+            SELECT id, name, stock, selling_price, cost_price
+            FROM products
+            WHERE id = ${productId} AND is_active = 1 AND status = 'Active'
+            FOR UPDATE
+          `;
+          if (!rows.length) {
+            const err = new Error(`Active product ${productId} not found.`);
+            err.statusCode = 404;
+            throw err;
+          }
+          if (Number(rows[0].stock) < reqQty) {
+            const err = new Error(`Insufficient stock for ${rows[0].name} (Available: ${rows[0].stock}).`);
+            err.statusCode = 400;
+            throw err;
+          }
+          dbProds.set(productId, {
+            id: rows[0].id,
+            name: rows[0].name,
+            stock: Number(rows[0].stock),
+            sellingPrice: Number(rows[0].selling_price),
+            costPrice: Number(rows[0].cost_price)
+          });
+        }
 
-        await tx`
-          INSERT INTO sale_items (sale_id, product_id, product_name, qty, unit_price, unit_cost)
-          VALUES (${invId}, ${item.productId}, ${item.name}, ${item.qty}, ${item.unitPrice}, ${item.unitCost})
-        `;
-        await tx`
-          UPDATE products
-          SET stock = stock - ${item.qty}, days_since_last_sale = 0, updated_at = NOW()
-          WHERE id = ${item.productId} AND stock >= ${item.qty}
-        `;
-        await tx`
-          INSERT INTO daily_sales_history (product_id, sale_date, units_sold, revenue, promo_flag, day_of_week, is_weekend)
-          VALUES (${item.productId}, ${dateOnly}, ${item.qty}, ${item.qty * item.unitPrice}, 0, ${dow}, ${isWeekend ? 1 : 0})
-          ON CONFLICT (product_id, sale_date) DO UPDATE SET
-            units_sold = daily_sales_history.units_sold + EXCLUDED.units_sold,
-            revenue = daily_sales_history.revenue + EXCLUDED.revenue
-        `;
-
-        const txNumber = await nextSequenceCode(tx, 'transaction');
-        const txId = `TX-${txSeq++}`;
-        await tx`
-          INSERT INTO inventory_transactions (id, tx_number, tx_date, product_id, type, change_qty, previous_balance, balance, ref, actor, user_id, notes)
-          VALUES (${txId}, ${txNumber}, ${dateOnly}, ${item.productId}, 'Sale', ${-item.qty}, ${prevBal}, ${newBal}, ${invNum}, ${actorRole}, ${actorUser.id}, ${`POS ${paymentMethod} sale`})
-        `;
-        newTransactions.push({
-          id: txId,
-          txNumber,
-          date: nowStr,
-          productId: item.productId,
-          type: 'Sale',
-          change: -item.qty,
-          previousBalance: prevBal,
-          balance: newBal,
-          ref: invNum,
-          actor: actorRole,
-          notes: `POS ${paymentMethod} sale`
+        let subtotal = 0;
+        let totalCost = 0;
+        const normalizedItems = items.map(item => {
+          const p = dbProds.get(String(item.productId).trim());
+          const q = Number(item.qty);
+          subtotal += q * p.sellingPrice;
+          totalCost += q * p.costPrice;
+          return { productId: p.id, name: p.name, qty: q, unitPrice: p.sellingPrice, unitCost: p.costPrice };
         });
+
+        const discountAmount = Number(((subtotal * discountPct) / 100).toFixed(2));
+        const taxableAmount = subtotal - discountAmount;
+        const taxAmount = Number(((taxableAmount * taxPct) / 100).toFixed(2));
+        const total = Number((taxableAmount + taxAmount).toFixed(2));
+        const profit = Number((taxableAmount - totalCost).toFixed(2));
+        const runningStock = new Map(Array.from(dbProds.entries()).map(([id, p]) => [id, p.stock]));
+
+        const invNum = await nextSequenceCode(tx, 'sale');
+        await tx`
+          INSERT INTO sales (
+            id, invoice_number, sale_date, user_name, user_id, subtotal, discount_pct, discount_amount,
+            tax_pct, tax_amount, payment_method, total, profit, idempotency_key
+          ) VALUES (
+            ${invId}, ${invNum}, ${dateOnly}, ${userName}, ${actorUser.id}, ${subtotal}, ${discountPct}, ${discountAmount},
+            ${taxPct}, ${taxAmount}, ${paymentMethod}, ${total}, ${profit}, ${idempotencyKey}
+          )
+        `;
+
+        for (const item of normalizedItems) {
+          const prevBal = runningStock.get(item.productId);
+          const newBal = prevBal - item.qty;
+          runningStock.set(item.productId, newBal);
+          updatedStocks[item.productId] = newBal;
+
+          await tx`
+            INSERT INTO sale_items (sale_id, product_id, product_name, qty, unit_price, unit_cost)
+            VALUES (${invId}, ${item.productId}, ${item.name}, ${item.qty}, ${item.unitPrice}, ${item.unitCost})
+          `;
+          const prodUpd = await tx`
+            UPDATE products
+            SET stock = stock - ${item.qty}, days_since_last_sale = 0, updated_at = NOW()
+            WHERE id = ${item.productId} AND stock >= ${item.qty}
+          `;
+          if (!prodUpd.affectedRows) {
+            const err = new Error(`Concurrent stock conflict for ${item.name}. Please retry.`);
+            err.statusCode = 409;
+            throw err;
+          }
+          await tx`
+            INSERT INTO daily_sales_history (product_id, sale_date, units_sold, revenue, promo_flag, day_of_week, is_weekend)
+            VALUES (${item.productId}, ${dateOnly}, ${item.qty}, ${item.qty * item.unitPrice}, 0, ${dow}, ${isWeekend ? 1 : 0})
+            ON CONFLICT (product_id, sale_date) DO UPDATE SET
+              units_sold = daily_sales_history.units_sold + EXCLUDED.units_sold,
+              revenue = daily_sales_history.revenue + EXCLUDED.revenue
+          `;
+
+          const txNumber = await nextSequenceCode(tx, 'transaction');
+          const txId = `TX-${txSeq++}`;
+          await tx`
+            INSERT INTO inventory_transactions (id, tx_number, tx_date, product_id, type, change_qty, previous_balance, balance, ref, actor, user_id, notes)
+            VALUES (${txId}, ${txNumber}, ${dateOnly}, ${item.productId}, 'Sale', ${-item.qty}, ${prevBal}, ${newBal}, ${invNum}, ${actorRole}, ${actorUser.id}, ${`POS ${paymentMethod} sale`})
+          `;
+          newTransactions.push({
+            id: txId,
+            txNumber,
+            date: nowStr,
+            productId: item.productId,
+            type: 'Sale',
+            change: -item.qty,
+            previousBalance: prevBal,
+            balance: newBal,
+            ref: invNum,
+            actor: actorRole,
+            notes: `POS ${paymentMethod} sale`
+          });
+        }
+
+        return { invoiceNumber: invNum, subtotal, discountAmount, taxAmount, total, profit, normalizedItems };
+      });
+    } catch (txErr) {
+      if (txErr && txErr.statusCode) {
+        return sendJson(res, txErr.statusCode, { ok: false, error: txErr.message });
       }
-      return invNum;
-    });
+      throw txErr;
+    }
+
+    const { invoiceNumber, subtotal, discountAmount, taxAmount, total, profit, normalizedItems } = txResult;
 
     return sendJson(res, 201, {
       ok: true,

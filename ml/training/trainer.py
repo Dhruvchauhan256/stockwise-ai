@@ -81,12 +81,28 @@ def train_and_evaluate_product(product_id: str, records: List[Dict[str, Any]]) -
     trained_at = datetime.now(timezone.utc).isoformat()
 
     if is_cold_start:
+        # Honest causal walk-forward evaluation for cold-start (<14d): never report in-sample error as test accuracy
+        y_vals = feat_df["units_sold"].astype(float).tolist()
+        if len(y_vals) >= 4:
+            wf_actual = []
+            wf_preds = []
+            for t in range(2, len(y_vals)):
+                hist_window = y_vals[max(0, t - 7):t]
+                wf_preds.append(float(np.mean(hist_window)))
+                wf_actual.append(float(y_vals[t]))
+            metrics = compute_metrics(np.array(wf_actual), np.array(wf_preds))
+        else:
+            metrics = {"mae": 0.0, "rmse": 0.0, "wape": 0.0, "bias": 0.0}
+
         model = MovingAverageBaseline(window=7).fit(feat_df[feature_cols], feat_df["units_sold"])
-        preds = model.predict(feat_df[feature_cols])
-        metrics = compute_metrics(feat_df["units_sold"], preds)
         selected_name = "Moving Average (Cold-Start <14d)"
         val_benchmarks = [
-            {"model": "Moving Average (Baseline)", **metrics, "split": "in-sample (<14d)", "status": "Active Primary (Cold-Start)"}
+            {
+                "model": "Moving Average (Baseline)",
+                **metrics,
+                "split": "walk_forward_cold_start (<14d)",
+                "status": "Active Primary (Cold-Start)",
+            }
         ]
         test_benchmarks = val_benchmarks
         residual_rmse = max(1.0, metrics["rmse"])
