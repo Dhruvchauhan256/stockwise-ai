@@ -999,9 +999,15 @@ async function handleAddProduct(e) {
       return;
     }
   } else {
+    const nextNum = state.products.reduce((max, p) => {
+      const m = String(p.sku || '').match(/^P(\d+)$/);
+      return m ? Math.max(max, Number(m[1])) : max;
+    }, 0) + 1;
+    const autoSku = payload.sku || `P${String(nextNum).padStart(3, '0')}`;
     newProd = {
       id: 'P' + (101 + state.products.length),
       ...payload,
+      sku: autoSku,
       bufferDays: 2, avgDailyDemand: 3.0, historyDays: 0, abcClass: 'C', daysSinceLastSale: 0,
       status: 'Active', modelUsed: 'Moving Average (Cold-Start <14d)'
     };
@@ -1010,7 +1016,7 @@ async function handleAddProduct(e) {
   bootstrap.Modal.getInstance(document.getElementById('addProductModal')).hide();
   e.target.reset();
   renderCurrentView();
-  showToast(`Added "${newProd.name}"${newProd.stock > 0 ? ' + Opening Balance logged' : ''}.`);
+  showToast(`Added "${newProd.name}" (${newProd.sku || newProd.id})${newProd.stock > 0 ? ' + Opening Balance logged' : ''}.`);
 }
 
 // 3. SUPPLIERS
