@@ -1,25 +1,25 @@
-# Deployment Guide — StockWise AI
+# StockWise AI — Deployment Guide
 
-## 1. Environment Variables
-Set the following environment variables in production (never commit `.env` to Git):
+## 1. Prerequisites
+- **Database:** Neon Serverless PostgreSQL (`DATABASE_URL` with `?sslmode=require`).
+- **Node.js:** v20+ (`npm install`).
+- **Python ML:** Python 3.11+ (`ml/requirements.txt`).
 
+## 2. Required Environment Variables
 | Variable | Required | Description |
 |---|---|---|
-| `MYSQL_URL` | Yes | Cloud MySQL connection string (`mysql://user:pass@host:port/db`) |
-| `AUTH_SECRET` | Yes | Random secret (`>= 32` characters) for signing `HS256` JWT session cookies |
-| `ML_SERVICE_URL` | Yes | Public/internal HTTPS URL of the deployed Python FastAPI ML service |
+| `DATABASE_URL` | Yes | Neon PostgreSQL connection string (`postgresql://...?sslmode=require`) |
+| `AUTH_SECRET` | Yes (Prod) | Random secret (>=32 characters) for `HS256` JWT session cookies |
+| `ML_SERVICE_URL` | Auto on Vercel | Internal URL of FastAPI `ml` service (injected by `vercel.json` binding) |
+| `DEMO_MODE` | No (`false` in prod) | Disabled by default in production; set `true` only for demo sandboxes |
 
-## 2. Deploy Cloud MySQL
-1. Provision a Cloud MySQL database (e.g., TiDB Cloud, Aiven for MySQL, or Railway MySQL) and copy `MYSQL_URL`.
-2. Schema migrations and `document_sequences` run idempotently on first request via `ensureSchemaAndSeed(false)` in `api/_lib/db.js`.
+## 3. Vercel Services Deployment (`vercel.json`)
+`vercel.json` deploys two services in a single Vercel project:
+- **`app`** (`root: "."`, `runtime: "node"`, `entrypoint: "server.js"`): Exposed publicly at `/(.*)` with `ML_SERVICE_URL` service binding to `ml`.
+- **`ml`** (`root: "ml"`, `framework: "fastapi"`, `entrypoint: "api/main.py"`): Private internal service (no public rewrite).
 
-## 3. Deploy Python FastAPI ML Service (`ml/`)
-Deploy `ml/Dockerfile` (or `ml/Procfile`) to **Render**, **Railway**, **Fly.io**, or **Google Cloud Run**:
-- Build from repository root using `ml/Dockerfile` (exposes port `8001`).
-- Verify `GET https://<ml-service-url>/health` returns `{"ok":true,"service":"stockwise-ml-fastapi","engine":"scikit-learn"}`.
-
-## 4. Deploy Frontend & Node.js APIs on Vercel
-1. Connect the repository to **Vercel** (`vercel.json` is preconfigured with 30s function timeouts and security headers).
-2. Add `MYSQL_URL`, `AUTH_SECRET`, and `ML_SERVICE_URL` in **Vercel Project Settings -> Environment Variables**.
-3. Deploy via `vercel --prod` (or Git push).
-4. Open the deployed URL, sign in as Admin, and verify Dashboard, POS, Forecasting, Replenishment, Analytics, and Reports.
+### Steps
+1. Merge `feat/production-hardening` into `main` and push to GitHub.
+2. Import the repository on Vercel with **Application Preset: Services** (auto-detected from `vercel.json`).
+3. Add `DATABASE_URL` and `AUTH_SECRET` in **Settings → Environment Variables** (do **not** manually set `ML_SERVICE_URL`).
+4. Deploy and verify `/api/bootstrap`, sign-in, and `/api/forecast`.

@@ -1,19 +1,20 @@
-# Machine Learning Documentation — StockWise AI (`ml/`)
+# StockWise AI — ML Forecasting Methodology
 
-## Pipeline Overview
-StockWise AI uses a dedicated Python 3.11+ (`FastAPI` + `scikit-learn` + `pandas` + `numpy` + `joblib`) demand forecasting microservice located in `ml/`.
+## 1. Pipeline Overview (`ml/`)
+- **Data Loader (`ml/data/loader.py`):** Validates `product_id`, `sale_date`, `units_sold`, `revenue`, `promo_flag`, `day_of_week`, `is_weekend`, `data_source`, `stockout_flag`.
+- **Causal Preprocessing (`ml/preprocessing/cleaner.py`):**
+  - Deduplicates/aggregates daily rows and fills missing calendar dates.
+  - `fit_cleaner_stats(train_series)` computes non-stockout median and IQR upper clipping bounds (`Q3 + 2.5 * IQR`) **strictly on the chronological training prefix** (`train_ratio = 0.70`) so validation/test data never leaks.
+- **Leakage-Free Feature Engineering (`ml/features/engineering.py`):**
+  - Features: `lag_1`, `lag_7`, `lag_14`, `roll_7`, `roll_30` (using `y.shift(1)`), `day_of_week`, `month`, `is_weekend`, `promo_int`, `trend_idx`.
+  - Early missing lag values are filled strictly via causal `shifted.expanding(min_periods=1).mean()` (zero `.bfill()` or full-series mean).
 
-### Directory Structure
-- `ml/data/loader.py`: Schema validation and `actual` vs `synthetic` record tagging.
-- `ml/preprocessing/cleaner.py`: Date normalization, duplicate date aggregation, continuous calendar reindexing, stockout-period identification & imputation (preventing stockouts from being treated as zero demand), and IQR outlier clipping.
-- `ml/features/engineering.py`: Leakage-free shifted features (`lag_1`, `lag_7`, `lag_14`, `roll_7`, `roll_30`, `day_of_week`, `month`, `is_weekend`, `promo_int`, `trend_idx`).
-- `ml/models/forecasters.py`:
-  1. `MovingAverageBaseline`
-  2. `RandomForestRegressor` (`scikit-learn`)
-  3. `HistGradientBoostingRegressor` (`scikit-learn`)
-- `ml/evaluation/metrics.py`: Chronological `70% / 15% / 15%` Train / Validation / Test split and `MAE`, `RMSE`, `WAPE`, `Forecast Bias` metrics.
-- `ml/training/trainer.py`:
-  - **Model Selection Rule:** Selects the best model strictly on **Validation RMSE** (never on the held-out Test set).
-  - **Cold-Start Fallback:** Uses `MovingAverageBaseline` when fewer than 14 days of history exist.
-  - **Persistence:** Saves trained model `.joblib` and `.meta.json` (model version, features, data range, validation/test metrics) in `ml/saved_models/`.
-  - **Recursive Multi-Step Forecasting:** Generates 7-day and 30-day predictions with 95% confidence intervals derived from residual standard deviation.
+## 2. Models, Validation & Horizons (`ml/training/trainer.py`)
+- **Models Compared:** `MovingAverageBaseline(window=7)`, `RandomForestRegressor`, and `HistGradientBoostingRegressor`.
+- **Splits & Metrics:** Chronological Train / Validation / Test split (`MAE`, `RMSE`, `WAPE`, `Forecast Bias`) plus 3-fold expanding-window `_walk_forward_validate`. Model selection uses **Validation RMSE only**.
+- **Cold-Start (`<14` days):** Evaluated via causal one-step walk-forward (`walk_forward_cold_start (<14d)`), never in-sample training error.
+- **Intermittent Demand:** Flags products with `>= 45%` zero-demand days and reports `zero_rate` + `nonzero_mean`.
+- **Horizons & Uncertainty:** Supports `7`, `14`, and `30`-day recursive forecasts with 95% confidence intervals (`futUpper`, `futLower`).
+
+## 3. Durable Model Persistence
+- Trained `joblib` bundles (`model` + `clean_tail`) are serialized to base64 (`model_b64`) and stored alongside `metadata_json` in Neon PostgreSQL (`ml_artifacts`), enabling stateless serverless inference on Vercel via `/forecast`.
