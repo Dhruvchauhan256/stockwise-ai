@@ -36,6 +36,14 @@ const apiRoutes = {
   '/api/auth': require('./api/auth')
 };
 
+const STATIC_FILES = {
+  '/': path.join(__dirname, 'index.html'),
+  '/index.html': path.join(__dirname, 'index.html'),
+  '/styles.css': path.join(__dirname, 'styles.css'),
+  '/data.js': path.join(__dirname, 'data.js'),
+  '/app.js': path.join(__dirname, 'app.js')
+};
+
 const requestHandler = async (req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
 
@@ -43,9 +51,12 @@ const requestHandler = async (req, res) => {
     return apiRoutes[urlPath](req, res);
   }
 
-  let relPath = urlPath.replace(/^\/+/, '');
-  if (!relPath) relPath = 'index.html';
-  const filePath = path.join(ROOT, relPath);
+  let filePath = STATIC_FILES[urlPath];
+  if (!filePath) {
+    let relPath = urlPath.replace(/^\/+/, '');
+    if (!relPath) relPath = 'index.html';
+    filePath = path.join(ROOT, relPath);
+  }
 
   if (!filePath.startsWith(ROOT) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
     res.statusCode = 404;
