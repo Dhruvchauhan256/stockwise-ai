@@ -36,7 +36,7 @@ const apiRoutes = {
   '/api/auth': require('./api/auth')
 };
 
-const server = http.createServer(async (req, res) => {
+const requestHandler = async (req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
 
   if (apiRoutes[urlPath]) {
@@ -58,8 +58,14 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('Content-Type', MIME[ext] || 'application/octet-stream');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   fs.createReadStream(filePath).pipe(res);
-});
+};
 
-server.listen(PORT, () => {
-  console.log(`StockWise AI (Frontend + Neon API) running at http://localhost:${PORT}/`);
-});
+const server = http.createServer(requestHandler);
+
+if (require.main === module && !process.env.VERCEL) {
+  server.listen(PORT, () => {
+    console.log(`StockWise AI (Frontend + Neon API) running at http://localhost:${PORT}/`);
+  });
+}
+
+module.exports = requestHandler;

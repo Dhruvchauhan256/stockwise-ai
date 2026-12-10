@@ -4,13 +4,7 @@
     "app": {
       "root": ".",
       "runtime": "node",
-      "functions": {
-        "api/bootstrap.js": { "maxDuration": 30 },
-        "api/forecast.js": { "maxDuration": 30 },
-        "api/replenishment.js": { "maxDuration": 30 },
-        "api/analytics.js": { "maxDuration": 30 },
-        "api/reports.js": { "maxDuration": 30 }
-      },
+      "entrypoint": "server.js",
       "bindings": [
         {
           "type": "service",
