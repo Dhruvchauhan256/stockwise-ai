@@ -1,32 +1,19 @@
-# API Documentation — StockWise AI
+# StockWise AI — API Documentation
 
-All private endpoints require a valid signed `sw_session` cookie (and CSRF `Origin`/`Referer`/`X-CSRF-Token` validation on state-changing requests).
-
-## Node.js Backend Endpoints (`api/`)
+All private endpoints require a valid `HttpOnly` `sw_session` cookie (with `X-CSRF-Token` on state-changing methods) or `Authorization: Bearer <jwt>` header, and enforce backend RBAC + PostgreSQL rate limiting (`240 req/min`).
 
 | Endpoint | Methods | Roles | Description |
 |---|---|---|---|
-| `/api/auth` | `GET, POST, PUT, DELETE` | Public (`signin`/`signup`), Auth (`signout`/`reset`), `admin` (user CRUD) | Session management, user invitation, activation/deactivation |
-| `/api/bootstrap` | `GET` | Public probe / Auth full state | Returns `{ authenticated: false }` when signed out; full store state when authenticated |
-| `/api/categories` | `POST, PUT, DELETE` | `admin`, `manager` (`DELETE`: `admin`) | Category CRUD with in-use protection |
-| `/api/products` | `POST, PUT, DELETE` | `admin`, `manager` | Product CRUD; stock edits disallowed without ledger adjustment |
-| `/api/suppliers` | `POST, PUT, DELETE` | `admin`, `manager` | Supplier CRUD with lead-time & variability fields |
-| `/api/inventory` | `POST` | `admin`, `manager` | Records manual adjustments, damaged stock, and opening balances in ledger |
-| `/api/purchases` | `POST, PATCH, DELETE` | `POST/DELETE`: `admin, manager`; `PATCH receive`: all auth | Create PO (`Pending`), approve, partial/full receive, or cancel |
-| `/api/sales` | `POST` | Auth (`admin, manager, staff`) | Atomic POS sale, invoice creation, stock deduction, ledger entry |
-| `/api/returns` | `POST` | Auth (`admin, manager, staff`) | Customer return (`Restock` or `Damaged`) + refund + ledger update |
-| `/api/forecast` | `GET, POST` | Auth (`POST`: `admin, manager`) | `GET` generates 7/14/30d ML forecast via Python service; `POST` retrains all models |
-| `/api/replenishment` | `GET, POST` | Auth (`POST`: `admin, manager`) | Computes ROP, Safety Stock, Inv Position, Target Stock; approves/rejects POs |
-| `/api/analytics` | `GET` | Auth | Dashboard KPIs, sales trends, computed ABC, slow-moving, seasonal & forecast analytics |
-| `/api/reports` | `GET` | Auth | Returns columns & rows for 8 date-filtered reports (`inventory`, `sales`, `profit`, `purchase`, `supplier`, `transactions`, `forecast`, `replenishment`) |
-| `/api/chat` | `GET, POST, DELETE` | `GET`: Auth; `POST/DELETE`: `admin, manager` | Grounded AI Copilot with explicit confirmation for PO & product creation |
-
-## Python FastAPI ML Service (`ml/api/main.py`)
-
-| Endpoint | Method | Description |
-|---|---|---|
-| `/health` | `GET` | Service health & engine check (`scikit-learn`) |
-| `/train` | `POST` | Preprocesses sales series, trains & evaluates 3 models, saves best model via `joblib` |
-| `/forecast` | `POST` | Generates 7/14/30-day predictions + 95% CI + preprocessing & test metrics |
-| `/evaluate/{product_id}` | `GET` | Returns saved validation and test metrics (`MAE`, `RMSE`, `WAPE`, `Bias`) |
-| `/model-info/{product_id}` | `GET` | Returns saved model metadata, version, feature list, and training date range |
+| `/api/bootstrap` | `GET`, `POST` | Public (`GET` unauth) / `admin` (`POST`) | Hydrates authenticated workspace state or returns `demoUsers` when `DEMO_MODE` is enabled. |
+| `/api/auth` | `POST`, `PUT`, `DELETE` | Public (`signin`/`signup`/`signout`), `admin` (`invite`/`PUT`/`DELETE`) | `bcryptjs` + JWT auth, credential reset, user management, shared `rate_limits` (`429` after 5 failed attempts), `audit_logs`. |
+| `/api/categories` | `GET`, `POST`, `PUT`, `DELETE` | `admin`, `manager`, `staff` (`GET`); `admin`, `manager` (`POST`/`PUT`/`DELETE`) | Category CRUD with product/stock rollups. |
+| `/api/products` | `GET`, `POST`, `PUT`, `DELETE` | `admin`, `manager`, `staff` (`GET`); `admin`, `manager` (`POST`/`PUT`); `admin` (`DELETE`) | Product CRUD with automatic `P###` code generation and ledger-enforced stock guard. |
+| `/api/suppliers` | `GET`, `POST`, `PUT`, `DELETE` | `admin`, `manager`, `staff` (`GET`); `admin`, `manager` (`POST`/`PUT`); `admin` (`DELETE`) | Supplier directory, lead times, and PO history. |
+| `/api/purchases` | `POST`, `PATCH`, `DELETE` | `admin`, `manager`, `staff` (`PATCH` receive); `admin`, `manager` (`POST`/`PATCH` cancel); `admin` (`DELETE`) | PO creation (`PO###`), atomic goods receipt, and cancellation. |
+| `/api/sales` | `POST` | `admin`, `manager`, `staff` | Row-locked (`FOR UPDATE`) atomic POS checkout (`INV###`), stock deduction, `daily_sales_history`, and `TX###` ledger. |
+| `/api/returns` | `POST` | `admin`, `manager`, `staff` | Row-locked (`FOR UPDATE`) atomic customer returns (`RET###`), `Restock`/`Damaged` handling, and over-return prevention. |
+| `/api/inventory` | `POST` | `admin`, `manager`, `staff` | Atomic stock adjustments (`TX###`) with negative-stock prevention. |
+| `/api/forecast` | `GET`, `POST` | `admin`, `manager`, `staff` (`GET`); `admin`, `manager` (`POST`) | `7/14/30`-day Scikit-learn forecasts using durable `ml_artifacts` + full retraining. |
+| `/api/replenishment` | `GET`, `POST` | `admin`, `manager`, `staff` (`GET`); `admin`, `manager` (`POST`) | Reorder Point, Inventory Position, Target Stock, and PO approval/rejection. |
+| `/api/analytics` | `GET` | `admin`, `manager`, `staff` | Dynamic KPIs, sales trends, ABC Pareto, slow-moving stock, and model metrics. |
+| `/api/reports` | `GET` | `admin`, `manager`, `staff` | Live reports (`sales`, `inventory`, `purchase`, `product_performance`, `low_stock`, `profit`, `forecast`) with date filters. |

@@ -1,37 +1,31 @@
-# System Architecture — StockWise AI
+# StockWise AI — System Architecture & Database ER Diagram
 
-## High-Level Architecture
-StockWise AI uses a three-tier architecture designed for Node.js hosting, **MySQL (`mysql2/promise`)**, and a dedicated Python FastAPI ML microservice:
+## 1. High-Level Architecture
+1. **Frontend (`index.html`, `styles.css`, `app.js`, `data.js`):** Responsive Bootstrap 5 SPA with lazy-loaded Plotly.js, SheetJS (`xlsx`), and `jsPDF` exports.
+2. **Backend API (`server.js`, `api/*.js`, `api/_lib/`):** Node.js HTTP handlers with `bcryptjs`, `HS256` JWT `HttpOnly` cookies, CSRF protection, PostgreSQL-backed rate limiting (`rate_limits`), security `audit_logs`, and `SELECT ... FOR UPDATE` transactions.
+3. **Database (`Neon Serverless PostgreSQL` via `@neondatabase/serverless`):** 20 tables managing users, catalog, purchases, POS sales, returns, ledger, forecasting history, durable `ml_artifacts`, rate limits, and audit logs.
+4. **ML Microservice (`ml/`):** Python FastAPI + `scikit-learn` (`MovingAverageBaseline`, `RandomForestRegressor`, `HistGradientBoostingRegressor`) with causal preprocessing, walk-forward validation, intermittent-demand detection, and `7/14/30`-day forecasts.
 
-```text
-+---------------------------------------------------------------+
-| Frontend SPA (index.html, styles.css, app.js)                 |
-| Bootstrap 5 + Plotly.js + SheetJS (.xlsx) + jsPDF (.pdf)      |
-+------------------------------+--------------------------------+
-                               | HTTPS / JSON (HttpOnly Cookie + CSRF)
-                               v
-+---------------------------------------------------------------+
-| Node.js API Layer (server.js + api/*.js)                      |
-| - Security: scrypt, HMAC session, CSRF, RBAC, rate limiting   |
-| - Business Logic: POS, POs, Returns, Replenishment, Analytics |
-| - Sequential Numbering: document_sequences (FOR UPDATE)      |
-+---------------+-------------------------------+---------------+
-                |                               | HTTP JSON
-                | SQL (mysql2/promise Pool)     v
-                |               +-------------------------------+
-                |               | Python ML Service (ml/api/)   |
-                |               | FastAPI + Uvicorn             |
-                |               | Pandas, NumPy, scikit-learn   |
-                |               | Joblib saved models           |
-                v               +-------------------------------+
-+---------------------------------------------------------------+
-| MySQL / MariaDB Database (InnoDB)                             |
-| 17 tables (users, products, suppliers, sales, POs, ledger,    |
-| daily_sales_history, forecasts, document_sequences, etc.)     |
-+---------------------------------------------------------------+
+## 2. Database Entity-Relationship (ER) Diagram
+```mermaid
+erDiagram
+    users ||--o{ sales : records
+    users ||--o{ purchase_orders : approves
+    users ||--o{ sales_returns : processes
+    categories ||--o{ products : groups
+    suppliers ||--o{ products : supplies
+    suppliers ||--o{ purchase_orders : fulfills
+    products ||--o{ product_suppliers : links
+    suppliers ||--o{ product_suppliers : links
+    products ||--o{ purchase_orders : ordered_in
+    purchase_orders ||--o{ purchase_items : contains
+    sales ||--o{ sale_items : contains
+    products ||--o{ sale_items : sold_in
+    sales ||--o{ sales_returns : refunded_by
+    products ||--o{ sales_returns : returned_item
+    products ||--o{ inventory_transactions : tracks
+    products ||--o{ daily_sales_history : aggregates
+    products ||--o{ forecasts : predicts
+    products ||--|| ml_artifacts : persists_model
+    products ||--o{ replenishment_decisions : recommends
 ```
-
-## Key Architectural Principles
-- **Transactional Integrity:** Multi-step operations (POS sales, PO goods receipts, returns, copilot PO approvals) execute inside `sql.transaction(...)` with `CHECK` constraints preventing negative stock.
-- **No Fake Forecasts:** `api/forecast.js` delegates directly to `${ML_SERVICE_URL}`; if the ML service is unreachable or sales history is missing, an explicit error/unavailable state is returned.
-- **Server-Side Authority:** Product prices, costs, supplier lead times, and user roles are always read from MySQL rather than trusting client payloads.
