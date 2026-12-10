@@ -15,7 +15,7 @@
 <body>
 
   <!-- AUTHENTICATION SCREEN (Sign In & Shop Owner Sign Up) -->
-  <div id="authOverlay" class="auth-overlay d-none">
+  <div id="authOverlay" class="auth-overlay">
     <div class="auth-card">
       <div class="auth-hero">
         <div>
@@ -139,7 +139,7 @@
   </div>
 
   <!-- MAIN APPLICATION SHELL (ChatGPT-Style) -->
-  <div id="appShell" class="app-shell">
+  <div id="appShell" class="app-shell d-none">
     <div id="sidebarBackdrop" class="sidebar-backdrop" onclick="toggleSidebar(false)"></div>
     <!-- Sidebar -->
     <aside class="sidebar" id="sidebar">
@@ -1194,6 +1194,6 @@
 
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
   <script src="data.js?v=7"></script>
-  <script src="app.js?v=24"></script>
+  <script src="app.js?v=25"></script>
 </body>
 </html>

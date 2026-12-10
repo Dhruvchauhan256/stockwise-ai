@@ -2216,11 +2216,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderQuickDemoButtons();
   if (authenticated && state.currentUser) {
     enterAppAs(state.currentUser, true);
-  } else if (dbConnected) {
+  } else {
     document.getElementById('appShell').classList.add('d-none');
     document.getElementById('authOverlay').classList.remove('d-none');
-  } else {
-    switchRole('admin', false);
-    navigateTo('dashboard');
+    if (!dbConnected) {
+      const badge = document.getElementById('dbStatusBadge');
+      if (badge) badge.textContent = 'Database unavailable • Sign in once backend is configured';
+    }
   }
 });
