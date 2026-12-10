@@ -260,6 +260,18 @@ async function ensureSchemaAndSeed(forceReset = false) {
   const sql = getSql();
   if (schemaInitialized && !forceReset) return sql;
 
+  if (!forceReset) {
+    try {
+      const fastCheck = await sql`SELECT COUNT(*)::int AS cnt FROM document_sequences`;
+      if (Number(fastCheck[0]?.cnt || 0) >= 6) {
+        schemaInitialized = true;
+        return sql;
+      }
+    } catch (_) {
+      // Table does not exist yet — proceed with full schema initialization
+    }
+  }
+
   // 1. users
   await sql`CREATE TABLE IF NOT EXISTS users (
     id SERIAL PRIMARY KEY,
