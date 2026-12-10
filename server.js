@@ -51,6 +51,14 @@ const requestHandler = async (req, res) => {
     return apiRoutes[urlPath](req, res);
   }
 
+  if (urlPath === '/robots.txt') {
+    applySecurityHeaders(res);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.end('User-agent: *\nAllow: /\n');
+    return;
+  }
+
   let filePath = STATIC_FILES[urlPath];
   if (!filePath) {
     let relPath = urlPath.replace(/^\/+/, '');
@@ -67,7 +75,7 @@ const requestHandler = async (req, res) => {
   const ext = path.extname(filePath).toLowerCase();
   applySecurityHeaders(res);
   res.setHeader('Content-Type', MIME[ext] || 'application/octet-stream');
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Cache-Control', ext === '.html' ? 'no-store, no-cache, must-revalidate' : 'public, max-age=3600');
   fs.createReadStream(filePath).pipe(res);
 };
 
