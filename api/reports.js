@@ -299,7 +299,7 @@ module.exports = async function handler(req, res) {
             ON f.id = latest.max_id
         `,
         sql`SELECT product_id, sale_date, units_sold FROM daily_sales_history ORDER BY sale_date ASC`,
-        sql`SELECT value FROM app_settings WHERE \`key\` = 'reviewPeriodDays'`
+        sql`SELECT value FROM app_settings WHERE "key" = 'reviewPeriodDays'`
       ]);
       const rp = Number(settingsRows[0]?.value || 7);
       const supMap = new Map(suppliers.map(s => [s.id, s]));
@@ -351,7 +351,7 @@ module.exports = async function handler(req, res) {
             ON f.id = latest.max_id
         `,
         sql`SELECT product_id, sale_date, units_sold FROM daily_sales_history ORDER BY sale_date ASC`,
-        sql`SELECT value FROM app_settings WHERE \`key\` = 'reviewPeriodDays'`
+        sql`SELECT value FROM app_settings WHERE "key" = 'reviewPeriodDays'`
       ]);
       const rp = Number(settingsRows[0]?.value || 7);
       const supMap = new Map(suppliers.map(s => [s.id, s]));
