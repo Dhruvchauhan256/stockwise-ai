@@ -29,12 +29,25 @@ except ModuleNotFoundError:
     )
     from evaluation.metrics import compute_metrics, chronological_split
 
-SAVED_DIR = (
-    Path(tempfile.gettempdir()) / "stockwise_saved_models"
-    if os.environ.get("VERCEL")
-    else Path(__file__).resolve().parent.parent / "saved_models"
-)
-SAVED_DIR.mkdir(parents=True, exist_ok=True)
+def _resolve_saved_dir() -> Path:
+    default_dir = Path(__file__).resolve().parent.parent / "saved_models"
+    if os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+        tmp_dir = Path(tempfile.gettempdir()) / "stockwise_saved_models"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        return tmp_dir
+    try:
+        default_dir.mkdir(parents=True, exist_ok=True)
+        probe = default_dir / ".write_probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return default_dir
+    except OSError:
+        tmp_dir = Path(tempfile.gettempdir()) / "stockwise_saved_models"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        return tmp_dir
+
+
+SAVED_DIR = _resolve_saved_dir()
 MODEL_VERSION = "v2.0-sklearn"
 
 
