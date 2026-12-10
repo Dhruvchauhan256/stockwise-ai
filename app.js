@@ -12,6 +12,38 @@ function getCsrfToken() {
   return match ? decodeURIComponent(match[1]) : '';
 }
 
+const _scriptPromises = {};
+function loadExternalScript(src) {
+  if (_scriptPromises[src]) return _scriptPromises[src];
+  _scriptPromises[src] = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error(`Failed to load ${src}`));
+    document.head.appendChild(s);
+  });
+  return _scriptPromises[src];
+}
+
+function ensurePlotlyLoaded() {
+  if (typeof Plotly !== 'undefined') return Promise.resolve();
+  return loadExternalScript('https://cdn.plot.ly/plotly-2.35.2.min.js');
+}
+
+async function ensureExportLibsLoaded(format) {
+  if (format === 'xlsx' && typeof XLSX === 'undefined') {
+    await loadExternalScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
+  } else if (format === 'pdf') {
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+      await loadExternalScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js');
+    }
+    if (window.jspdf && window.jspdf.jsPDF && !window.jspdf.jsPDF.API?.autoTable) {
+      await loadExternalScript('https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.3/dist/jspdf.plugin.autotable.min.js');
+    }
+  }
+}
+
 async function apiRequest(url, options = {}) {
   const method = (options.method || 'GET').toUpperCase();
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
@@ -257,6 +289,7 @@ function enterAppAs(user, silent = false) {
   document.getElementById('roleSwitcher').value = user.role;
   switchRole(user.role, false);
   navigateTo('dashboard');
+  ensurePlotlyLoaded().then(() => renderCurrentView()).catch(() => {});
   if (!silent) showToast(`Signed in as ${user.name} (${user.role.toUpperCase()})`, 'success');
 }
 
@@ -632,6 +665,10 @@ async function renderDashboard() {
     </div></div>
   `;
 
+  if (typeof Plotly === 'undefined') {
+    ensurePlotlyLoaded().then(() => renderCurrentView()).catch(() => {});
+    return;
+  }
   const fcSeries = analyticsData?.forecastAnalytics?.actualVsPredicted?.[0];
   if (fcSeries && (fcSeries.histX?.length || fcSeries.futX?.length)) {
     Plotly.newPlot('dashboardForecastChart', [
@@ -1581,6 +1618,7 @@ async function handleStockAdjustment(e) {
 
 // 7. AI DEMAND FORECASTING
 async function renderForecasting(notify = false) {
+  await ensurePlotlyLoaded();
   const prod = getProduct(document.getElementById('forecastProductSelect').value) || state.products[0];
   const errBanner = document.getElementById('forecastErrorBanner');
   const coldBanner = document.getElementById('coldStartBanner');
@@ -1881,6 +1919,7 @@ function approveSuggestedPo(productId, qty) {
 // 9. ANALYTICS
 // 9. BUSINESS, SALES, ABC & SEASONAL ANALYTICS (Phase 6)
 async function renderAnalytics() {
+  await ensurePlotlyLoaded();
   const startDate = document.getElementById('analyticsStartDate')?.value || '';
   const endDate = document.getElementById('analyticsEndDate')?.value || '';
   const gran = document.getElementById('salesGranularitySelect')?.value || 'daily';
@@ -2063,6 +2102,9 @@ async function downloadReport(format, overrideType = null) {
     const rows = (res.rows || []).map(r => Object.values(r));
     const fileBase = `stockwise_${type}_report`;
 
+    if (format === 'xlsx' || format === 'pdf') {
+      await ensureExportLibsLoaded(format);
+    }
     if (format === 'csv') {
       const csvEsc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
       const csv = [cols.map(csvEsc).join(','), ...rows.map(r => r.map(csvEsc).join(','))].join('\n');
