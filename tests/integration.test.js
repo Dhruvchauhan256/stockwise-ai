@@ -132,7 +132,7 @@ function invoke(handler, { method = 'GET', url = '/api/test', headers = {}, body
     // 6. Stock Adjustment
     const adjRes = await invoke(inventoryHandler, {
       method: 'POST', url: '/api/inventory', headers: adminAuth,
-      body: { productId: prodId, adjustmentType: 'Manual Adjustment', qtyChange: -5, notes: 'Audit count' }
+      body: { productId: prodId, type: 'Manual Adjustment', qty: -5, notes: 'Audit count' }
     });
     assert.strictEqual(adjRes.status, 200);
     pRow = await sql`SELECT stock FROM products WHERE id = ${prodId}`;
