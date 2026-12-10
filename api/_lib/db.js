@@ -1,5 +1,5 @@
 const { Pool } = require('@neondatabase/serverless');
-const { hashPassword } = require('./security');
+const { hashPassword, sanitizeUser } = require('./security');
 
 let pool = null;
 
