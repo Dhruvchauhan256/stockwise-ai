@@ -701,7 +701,7 @@ async function renderDashboard() {
   Plotly.newPlot('dashboardStockRopChart', [
     { x: top6.map(p => p.name.split('(')[0].trim()), y: top6.map(p => p.stock), name: 'Current Stock', type: 'bar', marker: { color: '#4f46e5' } },
     { x: top6.map(p => p.name.split('(')[0].trim()), y: top6.map(p => calcReplenishment(p).rop), name: 'Reorder Point (ROP)', type: 'bar', marker: { color: '#f59e0b' } }
-  ], { barmode: 'group', margin: { t: 10, r: 15, l: 40, b: 55 }, legend: { orientation: 'h', y: 1.15 }, yaxis: { title: 'Units', gridcolor: '#f1f5f9' } }, { responsive: true, displayModeBar: false });
+  ], { barmode: 'group', margin: { t: 10, r: 15, l: 40, b: 80 }, legend: { orientation: 'h', y: 1.15 }, yaxis: { title: 'Units', gridcolor: '#f1f5f9' }, xaxis: { tickangle: -20, automargin: true } }, { responsive: true, displayModeBar: false });
 
   document.getElementById('dashboardRecentActivity').innerHTML = state.transactions.slice(0, 5).map(tx => {
     const p = getProduct(tx.productId);
@@ -1025,29 +1025,18 @@ async function handleAddProduct(e) {
     safetyStock: Number(document.getElementById('npSafety')?.value || 6),
     description: document.getElementById('npDesc')?.value.trim() || ''
   };
+  if (!dbConnected) {
+    showToast('Database connection required to add products. Please sign in.', 'danger');
+    return;
+  }
   let newProd;
-  if (dbConnected) {
-    try {
-      const res = await apiRequest('/api/products', { method: 'POST', body: JSON.stringify(payload) });
-      newProd = res.product;
-      if (res.transaction) state.transactions.unshift(res.transaction);
-    } catch (err) {
-      showToast(err.message, 'danger');
-      return;
-    }
-  } else {
-    const nextNum = state.products.reduce((max, p) => {
-      const m = String(p.sku || '').match(/^P(\d+)$/);
-      return m ? Math.max(max, Number(m[1])) : max;
-    }, 0) + 1;
-    const autoSku = payload.sku || `P${String(nextNum).padStart(3, '0')}`;
-    newProd = {
-      id: 'P' + (101 + state.products.length),
-      ...payload,
-      sku: autoSku,
-      bufferDays: 2, avgDailyDemand: 3.0, historyDays: 0, abcClass: 'C', daysSinceLastSale: 0,
-      status: 'Active', modelUsed: 'Moving Average (Cold-Start <14d)'
-    };
+  try {
+    const res = await apiRequest('/api/products', { method: 'POST', body: JSON.stringify(payload) });
+    newProd = res.product;
+    if (res.transaction) state.transactions.unshift(res.transaction);
+  } catch (err) {
+    showToast(err.message, 'danger');
+    return;
   }
   state.products.unshift(newProd);
   bootstrap.Modal.getInstance(document.getElementById('addProductModal')).hide();
@@ -1936,7 +1925,7 @@ async function renderAnalytics() {
       Plotly.newPlot('salesTrendChart', [
         { x: series.map(s => s.period), y: series.map(s => s.revenue), name: 'Revenue (₹)', type: 'bar', marker: { color: '#4f46e5' } },
         { x: series.map(s => s.period), y: series.map(s => s.profit), name: 'Gross Profit (₹)', type: 'scatter', mode: 'lines+markers', line: { color: '#10b981', width: 3 } }
-      ], { margin: { t: 15, r: 15, l: 50, b: 40 }, legend: { orientation: 'h', y: 1.15 }, yaxis: { title: '₹', gridcolor: '#f1f5f9' } }, { responsive: true, displayModeBar: false });
+      ], { margin: { t: 15, r: 15, l: 50, b: 45 }, legend: { orientation: 'h', y: 1.15 }, yaxis: { title: '₹', gridcolor: '#f1f5f9' }, xaxis: { type: 'category', automargin: true } }, { responsive: true, displayModeBar: false });
     } else {
       Plotly.purge('salesTrendChart');
       document.getElementById('salesTrendChart').innerHTML = '<div class="text-muted small text-center py-5">No sales recorded in the selected date range.</div>';

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
+    "test": "node tests/integration.test.js",
     "build": "node -e \"const {execSync}=require('child_process');['server.js','app.js','api/bootstrap.js','api/forecast.js','api/categories.js','api/products.js','api/suppliers.js','api/purchases.js','api/sales.js','api/returns.js','api/inventory.js','api/replenishment.js','api/analytics.js','api/reports.js','api/auth.js','api/_lib/db.js','api/_lib/forecast.js','api/_lib/replenishment.js','api/_lib/security.js','api/_lib/http.js'].forEach(f=>execSync('node --check '+f));console.log('Build check passed');\""
   },
   "dependencies": {
