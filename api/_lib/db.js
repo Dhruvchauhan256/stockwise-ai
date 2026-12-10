@@ -6,7 +6,7 @@ const { hashPassword, sanitizeUser } = require('./security');
 let pool = null;
 
 function getMysqlConfig() {
-  const url = process.env.MYSQL_URL || (process.env.DATABASE_URL && process.env.DATABASE_URL.startsWith('mysql') ? process.env.DATABASE_URL : '');
+  const rawUrl = process.env.MYSQL_URL || (process.env.DATABASE_URL && process.env.DATABASE_URL.startsWith('mysql') ? process.env.DATABASE_URL : '');
   const common = {
     waitForConnections: true,
     connectionLimit: 10,
@@ -16,10 +16,27 @@ function getMysqlConfig() {
     connectTimeout: 10000,
     dateStrings: true
   };
-  if (url) {
-    return { uri: url, ...common };
+  if (rawUrl) {
+    const parsed = new URL(rawUrl);
+    const sslParam = parsed.searchParams.get('ssl') || parsed.searchParams.get('ssl-mode') || parsed.searchParams.get('sslmode') || '';
+    const needsSsl = process.env.DB_SSL === 'true'
+      || parsed.hostname.includes('tidbcloud.com')
+      || parsed.hostname.includes('aivencloud.com')
+      || (sslParam && sslParam.toLowerCase() !== 'false' && sslParam.toLowerCase() !== 'disabled');
+    const cfg = {
+      host: parsed.hostname,
+      port: Number(parsed.port || 3306),
+      user: decodeURIComponent(parsed.username || 'root'),
+      password: decodeURIComponent(parsed.password || ''),
+      database: decodeURIComponent((parsed.pathname || '/stockwise_ai').replace(/^\//, '') || 'stockwise_ai'),
+      ...common
+    };
+    if (needsSsl) {
+      cfg.ssl = { minVersion: 'TLSv1.2', rejectUnauthorized: true };
+    }
+    return cfg;
   }
-  return {
+  const cfg = {
     host: process.env.DB_HOST || '127.0.0.1',
     port: Number(process.env.DB_PORT || 3307),
     user: process.env.DB_USER || 'root',
@@ -27,12 +44,16 @@ function getMysqlConfig() {
     database: process.env.DB_NAME || 'stockwise_ai',
     ...common
   };
+  if (process.env.DB_SSL === 'true') {
+    cfg.ssl = { minVersion: 'TLSv1.2', rejectUnauthorized: true };
+  }
+  return cfg;
 }
 
 function getPool() {
   if (!pool) {
     const cfg = getMysqlConfig();
-    pool = cfg.uri ? mysql.createPool(cfg.uri) : mysql.createPool(cfg);
+    pool = mysql.createPool(cfg);
   }
   return pool;
 }
