@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -27,7 +29,11 @@ except ModuleNotFoundError:
     )
     from evaluation.metrics import compute_metrics, chronological_split
 
-SAVED_DIR = Path(__file__).resolve().parent.parent / "saved_models"
+SAVED_DIR = (
+    Path(tempfile.gettempdir()) / "stockwise_saved_models"
+    if os.environ.get("VERCEL")
+    else Path(__file__).resolve().parent.parent / "saved_models"
+)
 SAVED_DIR.mkdir(parents=True, exist_ok=True)
 MODEL_VERSION = "v2.0-sklearn"
 
