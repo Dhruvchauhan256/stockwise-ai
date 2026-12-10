@@ -2,11 +2,18 @@ from typing import List, Dict, Any, Optional
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from ml.training.trainer import (
-    train_and_evaluate_product,
-    generate_forecast,
-    load_model_metadata,
-)
+try:
+    from ml.training.trainer import (
+        train_and_evaluate_product,
+        generate_forecast,
+        load_model_metadata,
+    )
+except ModuleNotFoundError:
+    from training.trainer import (
+        train_and_evaluate_product,
+        generate_forecast,
+        load_model_metadata,
+    )
 
 app = FastAPI(
     title="StockWise AI — Python ML Forecasting Service",

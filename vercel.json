@@ -1,11 +1,34 @@
 {
-  "functions": {
-    "api/bootstrap.js": { "maxDuration": 30 },
-    "api/forecast.js": { "maxDuration": 30 },
-    "api/replenishment.js": { "maxDuration": 30 },
-    "api/analytics.js": { "maxDuration": 30 },
-    "api/reports.js": { "maxDuration": 30 }
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "app": {
+      "root": ".",
+      "runtime": "node",
+      "functions": {
+        "api/bootstrap.js": { "maxDuration": 30 },
+        "api/forecast.js": { "maxDuration": 30 },
+        "api/replenishment.js": { "maxDuration": 30 },
+        "api/analytics.js": { "maxDuration": 30 },
+        "api/reports.js": { "maxDuration": 30 }
+      },
+      "bindings": [
+        {
+          "type": "service",
+          "service": "ml",
+          "format": "url",
+          "env": "ML_SERVICE_URL"
+        }
+      ]
+    },
+    "ml": {
+      "root": "ml",
+      "framework": "fastapi",
+      "entrypoint": "api/main.py"
+    }
   },
+  "rewrites": [
+    { "source": "/(.*)", "destination": { "service": "app" } }
+  ],
   "headers": [
     {
       "source": "/(.*)",

@@ -6,15 +6,26 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from ml.data.loader import load_sales_records
-from ml.preprocessing.cleaner import preprocess_sales_series
-from ml.features.engineering import engineer_features, FEATURE_COLUMNS
-from ml.models.forecasters import (
-    MovingAverageBaseline,
-    build_random_forest,
-    build_hist_gradient_boosting,
-)
-from ml.evaluation.metrics import compute_metrics, chronological_split
+try:
+    from ml.data.loader import load_sales_records
+    from ml.preprocessing.cleaner import preprocess_sales_series
+    from ml.features.engineering import engineer_features, FEATURE_COLUMNS
+    from ml.models.forecasters import (
+        MovingAverageBaseline,
+        build_random_forest,
+        build_hist_gradient_boosting,
+    )
+    from ml.evaluation.metrics import compute_metrics, chronological_split
+except ModuleNotFoundError:
+    from data.loader import load_sales_records
+    from preprocessing.cleaner import preprocess_sales_series
+    from features.engineering import engineer_features, FEATURE_COLUMNS
+    from models.forecasters import (
+        MovingAverageBaseline,
+        build_random_forest,
+        build_hist_gradient_boosting,
+    )
+    from evaluation.metrics import compute_metrics, chronological_split
 
 SAVED_DIR = Path(__file__).resolve().parent.parent / "saved_models"
 SAVED_DIR.mkdir(parents=True, exist_ok=True)
