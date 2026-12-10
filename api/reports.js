@@ -197,7 +197,7 @@ module.exports = async function handler(req, res) {
 
     if (type === 'forecast') {
       const forecasts = await sql`
-        SELECT f.id, p.sku AS product_code, p.name AS product_name, f.model_name, f.horizon_days, f.predicted_total, DATE_FORMAT(f.created_at, '%Y-%m-%d %H:%i') AS created_at
+        SELECT f.id, p.sku AS product_code, p.name AS product_name, f.model_name, f.horizon_days, f.predicted_total, TO_CHAR(f.created_at, 'YYYY-MM-DD HH24:MI') AS created_at
         FROM forecasts f
         JOIN products p ON p.id = f.product_id
         ORDER BY f.created_at DESC, f.id DESC
@@ -223,11 +223,11 @@ module.exports = async function handler(req, res) {
       const [products, items, historyRows] = await Promise.all([
         sql`SELECT * FROM products WHERE is_active = 1 ORDER BY name ASC`,
         sql`
-          SELECT si.product_id, si.qty, si.unit_price, si.unit_cost, DATE_FORMAT(s.sale_date, '%Y-%m-%d') AS sale_date
+          SELECT si.product_id, si.qty, si.unit_price, si.unit_cost, TO_CHAR(s.sale_date, 'YYYY-MM-DD') AS sale_date
           FROM sale_items si
           JOIN sales s ON s.id = si.sale_id
         `,
-        sql`SELECT product_id, DATE_FORMAT(sale_date, '%Y-%m-%d') AS sale_date, units_sold, revenue FROM daily_sales_history`
+        sql`SELECT product_id, TO_CHAR(sale_date, 'YYYY-MM-DD') AS sale_date, units_sold, revenue FROM daily_sales_history`
       ]);
       const perf = new Map(products.map(p => [p.id, {
         sku: p.sku,

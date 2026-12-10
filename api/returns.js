@@ -68,7 +68,7 @@ module.exports = async function handler(req, res) {
       const retNum = await nextSequenceCode(tx, 'return');
       const txNum = await nextSequenceCode(tx, 'transaction');
       await tx`
-        INSERT INTO sales_returns (id, return_number, sale_id, product_id, qty, reason, refund_amount, refund_method, \`condition\`, processed_by)
+        INSERT INTO sales_returns (id, return_number, sale_id, product_id, qty, reason, refund_amount, refund_method, "condition", processed_by)
         VALUES (${retId}, ${retNum}, ${saleId}, ${productId}, ${qty}, ${reason}, ${refundAmount}, ${refundMethod}, ${condition}, ${actorUser.id})
       `;
       await tx`

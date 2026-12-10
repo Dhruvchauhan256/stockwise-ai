@@ -26,7 +26,7 @@ function getSecret() {
     err.code = 'MISSING_AUTH_SECRET';
     throw err;
   }
-  const seed = process.env.MYSQL_URL || process.env.DB_HOST || 'stockwise-local-dev-secret-change-me';
+  const seed = process.env.DATABASE_URL || process.env.POSTGRES_URL || 'stockwise-local-dev-secret-change-me';
   return crypto.createHash('sha256').update(`sw-jwt-dev:${seed}`).digest('hex');
 }
 

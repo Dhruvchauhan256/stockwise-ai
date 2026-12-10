@@ -82,7 +82,7 @@ module.exports = async function handler(req, res) {
 
       const reorderThreshold = Number(body.reorderThreshold ?? Math.round(3.0 * Number(supRows[0].lead_time) + safetyStock));
 
-      await sql`INSERT IGNORE INTO categories (name) VALUES (${category})`;
+      await sql`INSERT INTO categories (name) VALUES (${category}) ON CONFLICT (name) DO NOTHING`;
       const catRows = await sql`SELECT id FROM categories WHERE name = ${category}`;
       const categoryId = catRows[0].id;
 
@@ -106,7 +106,7 @@ module.exports = async function handler(req, res) {
         await tx`
           INSERT INTO product_suppliers (product_id, supplier_id, supplier_cost, lead_time_days, is_primary)
           VALUES (${id}, ${supplierId}, ${costPrice}, ${Number(supRows[0].lead_time)}, 1)
-          ON DUPLICATE KEY UPDATE supplier_cost = VALUES(supplier_cost)
+          ON CONFLICT (product_id, supplier_id) DO UPDATE SET supplier_cost = EXCLUDED.supplier_cost
         `;
 
         if (stock > 0) {
@@ -155,7 +155,7 @@ module.exports = async function handler(req, res) {
         return sendJson(res, 400, { ok: false, error: 'Valid product ID, SKU, name, supplier, and prices are required.' });
       }
 
-      const existing = await sql`SELECT * FROM products WHERE id = ${id} AND is_active = TRUE`;
+      const existing = await sql`SELECT * FROM products WHERE id = ${id} AND is_active = 1`;
       if (!existing.length) {
         return sendJson(res, 404, { ok: false, error: 'Product not found.' });
       }
@@ -173,7 +173,7 @@ module.exports = async function handler(req, res) {
         return sendJson(res, 409, { ok: false, error: `Another product already uses SKU "${sku}".` });
       }
 
-      await sql`INSERT IGNORE INTO categories (name) VALUES (${category})`;
+      await sql`INSERT INTO categories (name) VALUES (${category}) ON CONFLICT (name) DO NOTHING`;
       const catRows = await sql`SELECT id FROM categories WHERE name = ${category}`;
       const categoryId = catRows[0].id;
 

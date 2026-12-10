@@ -19,7 +19,7 @@ module.exports = async function handler(req, res) {
       }
       const [products, pos] = await Promise.all([
         sql`SELECT id, sku, name, category, stock, cost_price, selling_price FROM products WHERE supplier_id = ${id} AND is_active = 1 ORDER BY name ASC`,
-        sql`SELECT id, product_id, qty, unit_cost, status, DATE_FORMAT(po_date, '%Y-%m-%d') AS po_date FROM purchase_orders WHERE supplier_id = ${id} ORDER BY created_at DESC`
+        sql`SELECT id, product_id, qty, unit_cost, status, TO_CHAR(po_date, 'YYYY-MM-DD') AS po_date FROM purchase_orders WHERE supplier_id = ${id} ORDER BY created_at DESC`
       ]);
       const totalPos = pos.length;
       const receivedPos = pos.filter(po => po.status === 'Received').length;

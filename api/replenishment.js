@@ -31,7 +31,7 @@ module.exports = async function handler(req, res) {
           FROM daily_sales_history
           ORDER BY sale_date ASC
         `,
-        sql`SELECT \`key\`, value FROM app_settings WHERE \`key\` = 'reviewPeriodDays'`,
+        sql`SELECT "key", value FROM app_settings WHERE "key" = 'reviewPeriodDays'`,
         sql`
           SELECT d.product_id, d.status, d.approved_qty, d.po_id, d.reason, d.decided_by, d.decided_at
           FROM replenishment_decisions d
@@ -95,8 +95,8 @@ module.exports = async function handler(req, res) {
             return sendJson(res, 400, { ok: false, error: 'Invalid reviewPeriodDays.' });
           }
           await sql`
-            INSERT INTO app_settings (\`key\`, value) VALUES ('reviewPeriodDays', ${String(rp)})
-            ON DUPLICATE KEY UPDATE value = VALUES(value)
+            INSERT INTO app_settings ("key", value) VALUES ('reviewPeriodDays', ${String(rp)})
+            ON CONFLICT ("key") DO UPDATE SET value = EXCLUDED.value
           `;
         }
         if (body.productId) {

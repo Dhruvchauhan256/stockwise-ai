@@ -171,13 +171,14 @@ module.exports = async function handler(req, res) {
       const insRes = await sql`
         INSERT INTO users (name, email, password, role, status, note)
         VALUES (${name}, ${email}, ${hashPassword(password)}, 'admin', 'Active', ${note})
+        RETURNING id
       `;
       const inserted = await sql`SELECT id, name, email, role, status, note FROM users WHERE id = ${insRes.insertId}`;
 
       if (businessName) {
         await sql`
-          INSERT INTO app_settings (\`key\`, value) VALUES ('businessName', ${businessName})
-          ON DUPLICATE KEY UPDATE value = VALUES(value)
+          INSERT INTO app_settings ("key", value) VALUES ('businessName', ${businessName})
+          ON CONFLICT ("key") DO UPDATE SET value = EXCLUDED.value
         `;
       }
 
@@ -245,6 +246,7 @@ module.exports = async function handler(req, res) {
       const insRes = await sql`
         INSERT INTO users (name, email, password, role, status, note)
         VALUES (${name}, ${email}, ${hashPassword(password)}, ${role}, 'Active', ${noteMap[role] || ''})
+        RETURNING id
       `;
       const inserted = await sql`SELECT id, name, email, role, status, note FROM users WHERE id = ${insRes.insertId}`;
       return sendJson(res, 201, { ok: true, user: sanitizeUser(inserted[0]) });

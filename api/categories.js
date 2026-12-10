@@ -45,6 +45,7 @@ module.exports = async function handler(req, res) {
       }
       const insRes = await sql`
         INSERT INTO categories (name, description) VALUES (${name}, ${description})
+        RETURNING id
       `;
       const inserted = await sql`SELECT id, name, description FROM categories WHERE id = ${insRes.insertId}`;
       return sendJson(res, 201, {

@@ -128,9 +128,9 @@ module.exports = async function handler(req, res) {
         await tx`
           INSERT INTO daily_sales_history (product_id, sale_date, units_sold, revenue, promo_flag, day_of_week, is_weekend)
           VALUES (${item.productId}, ${dateOnly}, ${item.qty}, ${item.qty * item.unitPrice}, 0, ${dow}, ${isWeekend ? 1 : 0})
-          ON DUPLICATE KEY UPDATE
-            units_sold = units_sold + VALUES(units_sold),
-            revenue = revenue + VALUES(revenue)
+          ON CONFLICT (product_id, sale_date) DO UPDATE SET
+            units_sold = daily_sales_history.units_sold + EXCLUDED.units_sold,
+            revenue = daily_sales_history.revenue + EXCLUDED.revenue
         `;
 
         const txNumber = await nextSequenceCode(tx, 'transaction');

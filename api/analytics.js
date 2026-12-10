@@ -50,16 +50,16 @@ module.exports = async function handler(req, res) {
         WHERE status IN ('Pending', 'Partially Received')
         GROUP BY product_id
       `,
-      sql`SELECT id, status, qty, unit_cost, DATE_FORMAT(po_date, '%Y-%m-%d') AS po_date FROM purchase_orders`,
-      sql`SELECT COALESCE(t.tx_number, t.id) AS id, DATE_FORMAT(t.tx_date, '%Y-%m-%d') AS tx_date, t.product_id, t.type, t.change_qty, t.balance, COALESCE(s.invoice_number, po.po_number, sr.return_number, CASE WHEN t.type = 'Opening Balance' THEN p.sku ELSE t.ref END, t.ref) AS ref, t.actor FROM inventory_transactions t LEFT JOIN products p ON p.id = t.product_id LEFT JOIN sales s ON s.id = t.ref LEFT JOIN purchase_orders po ON po.id = t.ref LEFT JOIN sales_returns sr ON sr.id = t.ref ORDER BY t.created_at DESC, t.id DESC LIMIT 100`,
-      sql`SELECT id, DATE_FORMAT(sale_date, '%Y-%m-%d') AS sale_date, total, profit, created_at FROM sales ORDER BY sale_date ASC, id ASC`,
+      sql`SELECT id, status, qty, unit_cost, TO_CHAR(po_date, 'YYYY-MM-DD') AS po_date FROM purchase_orders`,
+      sql`SELECT COALESCE(t.tx_number, t.id) AS id, TO_CHAR(t.tx_date, 'YYYY-MM-DD') AS tx_date, t.product_id, t.type, t.change_qty, t.balance, COALESCE(s.invoice_number, po.po_number, sr.return_number, CASE WHEN t.type = 'Opening Balance' THEN p.sku ELSE t.ref END, t.ref) AS ref, t.actor FROM inventory_transactions t LEFT JOIN products p ON p.id = t.product_id LEFT JOIN sales s ON s.id = t.ref LEFT JOIN purchase_orders po ON po.id = t.ref LEFT JOIN sales_returns sr ON sr.id = t.ref ORDER BY t.created_at DESC, t.id DESC LIMIT 100`,
+      sql`SELECT id, TO_CHAR(sale_date, 'YYYY-MM-DD') AS sale_date, total, profit, created_at FROM sales ORDER BY sale_date ASC, id ASC`,
       sql`
-        SELECT si.sale_id, si.product_id, si.product_name, si.qty, si.unit_price, si.unit_cost, DATE_FORMAT(s.sale_date, '%Y-%m-%d') AS sale_date
+        SELECT si.sale_id, si.product_id, si.product_name, si.qty, si.unit_price, si.unit_cost, TO_CHAR(s.sale_date, 'YYYY-MM-DD') AS sale_date
         FROM sale_items si
         JOIN sales s ON s.id = si.sale_id
         ORDER BY s.sale_date ASC
       `,
-      sql`SELECT product_id, DATE_FORMAT(sale_date, '%Y-%m-%d') AS sale_date, units_sold, revenue, is_weekend, promo_flag FROM daily_sales_history ORDER BY sale_date ASC`,
+      sql`SELECT product_id, TO_CHAR(sale_date, 'YYYY-MM-DD') AS sale_date, units_sold, revenue, is_weekend, promo_flag FROM daily_sales_history ORDER BY sale_date ASC`,
       sql`
         SELECT f.product_id, f.model_name, f.horizon_days, f.predicted_total, f.forecast_json, f.created_at
         FROM forecasts f
@@ -67,7 +67,7 @@ module.exports = async function handler(req, res) {
           ON f.id = latest.max_id
       `,
       sql`SELECT model_name, mae, rmse, wape, bias, status, trained_rows, trained_at FROM model_versions ORDER BY rmse ASC`,
-      sql`SELECT \`key\`, value FROM app_settings WHERE \`key\` = 'reviewPeriodDays'`
+      sql`SELECT "key", value FROM app_settings WHERE "key" = 'reviewPeriodDays'`
     ]);
 
     const inRange = (dateStr) => {

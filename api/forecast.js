@@ -23,7 +23,7 @@ module.exports = async function handler(req, res) {
 
       const series = await sql`
         SELECT product_id,
-               DATE_FORMAT(sale_date, '%Y-%m-%d') AS sale_date,
+               TO_CHAR(sale_date, 'YYYY-MM-DD') AS sale_date,
                units_sold,
                revenue,
                promo_flag,
