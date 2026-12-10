@@ -134,7 +134,7 @@ function invoke(handler, { method = 'GET', url = '/api/test', headers = {}, body
       method: 'POST', url: '/api/inventory', headers: adminAuth,
       body: { productId: prodId, type: 'Manual Adjustment', qty: -5, notes: 'Audit count' }
     });
-    assert.strictEqual(adjRes.status, 200);
+    assert.strictEqual(adjRes.status, 201);
     pRow = await sql`SELECT stock FROM products WHERE id = ${prodId}`;
     assert.strictEqual(Number(pRow[0].stock), 10);
     console.log('[PASS] Inventory Stock Adjustment');
