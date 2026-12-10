@@ -44,6 +44,8 @@ class ForecastRequest(BaseModel):
     records: List[SalesRecord]
     horizon: int = Field(default=7, ge=1, le=30)
     model: str = "auto"
+    model_b64: Optional[str] = None
+    saved_meta: Optional[Dict[str, Any]] = None
 
 
 @app.get("/health")
@@ -67,7 +69,14 @@ def train_model(req: TrainRequest):
 def forecast_demand(req: ForecastRequest):
     try:
         raw = [r.model_dump() for r in req.records]
-        fc = generate_forecast(req.product_id, raw, horizon=req.horizon, requested_model=req.model)
+        fc = generate_forecast(
+            req.product_id,
+            raw,
+            horizon=req.horizon,
+            requested_model=req.model,
+            model_b64=req.model_b64,
+            saved_meta=req.saved_meta,
+        )
         return {"ok": True, "product_id": req.product_id, "horizon": req.horizon, "forecast": fc}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

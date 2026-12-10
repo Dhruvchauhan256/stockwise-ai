@@ -43,6 +43,19 @@ module.exports = async function handler(req, res) {
         });
       }
 
+      const artifactRows = await sql`
+        SELECT model_b64, metadata_json
+        FROM ml_artifacts
+        WHERE product_id = ${productId}
+        LIMIT 1
+      `;
+      let savedMeta = null;
+      let modelB64 = null;
+      if (artifactRows.length) {
+        modelB64 = artifactRows[0].model_b64;
+        try { savedMeta = JSON.parse(artifactRows[0].metadata_json); } catch (_) {}
+      }
+
       const mlUrl = `${getMlServiceUrl()}/forecast`;
       let mlRes;
       try {
@@ -53,6 +66,8 @@ module.exports = async function handler(req, res) {
             product_id: productId,
             horizon,
             model,
+            model_b64: modelB64,
+            saved_meta: savedMeta,
             records: series.map(r => ({
               product_id: r.product_id,
               sale_date: r.sale_date,

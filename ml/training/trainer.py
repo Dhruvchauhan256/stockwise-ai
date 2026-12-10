@@ -1,3 +1,5 @@
+import base64
+import io
 import json
 import os
 import tempfile
@@ -59,6 +61,42 @@ def _artifact_path(product_id: str) -> Path:
 def _meta_path(product_id: str) -> Path:
     safe_id = "".join(ch for ch in product_id if ch.isalnum() or ch in ("-", "_"))
     return SAVED_DIR / f"{safe_id}.meta.json"
+
+
+def _serialize_bundle(bundle: Dict[str, Any]) -> str:
+    buf = io.BytesIO()
+    joblib.dump(bundle, buf)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _deserialize_bundle(model_b64: str) -> Dict[str, Any]:
+    raw = base64.b64decode(model_b64.encode("ascii"))
+    return joblib.load(io.BytesIO(raw))
+
+
+def _walk_forward_validate(feat_df: pd.DataFrame, feature_cols: List[str], builder, n_splits: int = 3) -> Dict[str, float]:
+    """Expanding-window walk-forward out-of-sample evaluation on train+val data only."""
+    n = len(feat_df)
+    if n < 12:
+        return {"mae": 0.0, "rmse": 0.0, "wape": 0.0, "bias": 0.0, "folds": 0}
+    min_train = max(7, n // 2)
+    step = max(2, (n - min_train) // max(1, n_splits))
+    actuals, preds = [], []
+    for start in range(min_train, n, step):
+        end = min(n, start + step)
+        tr = feat_df.iloc[:start]
+        va = feat_df.iloc[start:end]
+        if len(va) == 0:
+            break
+        mdl = builder().fit(tr[feature_cols], tr["units_sold"])
+        p = mdl.predict(va[feature_cols])
+        actuals.extend(va["units_sold"].astype(float).tolist())
+        preds.extend([float(x) for x in p])
+    if not actuals:
+        return {"mae": 0.0, "rmse": 0.0, "wape": 0.0, "bias": 0.0, "folds": 0}
+    m = compute_metrics(np.array(actuals), np.array(preds))
+    m["folds"] = n_splits
+    return m
 
 
 def train_and_evaluate_product(product_id: str, records: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -164,6 +202,35 @@ def train_and_evaluate_product(product_id: str, records: List[Dict[str, Any]]) -
         selected_test = next(b for b in test_benchmarks if b["model"] == selected_name)
         residual_rmse = max(0.8, selected_test["rmse"])
 
+    # Walk-forward expanding-window validation on non-test prefix (when >=14d)
+    wf_metrics = {}
+    if not is_cold_start and len(feat_df) >= 14:
+        train_val_end = max(12, int(len(feat_df) * 0.85))
+        wf_df = feat_df.iloc[:train_val_end]
+        wf_builders = {
+            "Moving Average (Baseline)": lambda: MovingAverageBaseline(window=7),
+            "RandomForestRegressor": build_random_forest,
+            "HistGradientBoostingRegressor": build_hist_gradient_boosting,
+        }
+        wf_metrics = {
+            name: _walk_forward_validate(wf_df, feature_cols, bldr, n_splits=3)
+            for name, bldr in wf_builders.items()
+        }
+
+    # Intermittent demand diagnostics (Croston-style ADI & zero-demand ratio)
+    zero_mask = clean_df["units_sold"].astype(float) <= 0.01
+    zero_rate = float(zero_mask.mean()) if len(clean_df) else 0.0
+    nonzero_vals = clean_df.loc[~zero_mask, "units_sold"].astype(float)
+    is_intermittent = zero_rate >= 0.45
+    intermittent_info = {
+        "is_intermittent": is_intermittent,
+        "zero_rate": round(zero_rate, 3),
+        "nonzero_mean": round(float(nonzero_vals.mean()), 2) if len(nonzero_vals) else 0.0,
+    }
+
+    bundle = {"model": model, "clean_tail": clean_df.tail(60)}
+    model_b64 = _serialize_bundle(bundle)
+
     metadata = {
         "product_id": product_id,
         "model_name": selected_name,
@@ -174,12 +241,16 @@ def train_and_evaluate_product(product_id: str, records: List[Dict[str, Any]]) -
         "preprocessing_summary": prep_summary,
         "validation_metrics": val_benchmarks,
         "test_metrics": test_benchmarks,
+        "walk_forward_metrics": wf_metrics,
+        "intermittent_demand": intermittent_info,
         "residual_rmse": residual_rmse,
         "is_cold_start": is_cold_start,
+        "model_b64": model_b64,
     }
 
-    joblib.dump({"model": model, "clean_tail": clean_df.tail(60)}, _artifact_path(product_id))
-    _meta_path(product_id).write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    joblib.dump(bundle, _artifact_path(product_id))
+    meta_for_disk = {k: v for k, v in metadata.items() if k != "model_b64"}
+    _meta_path(product_id).write_text(json.dumps(meta_for_disk, indent=2), encoding="utf-8")
     return metadata
 
 
@@ -195,23 +266,36 @@ def generate_forecast(
     records: List[Dict[str, Any]],
     horizon: int = 7,
     requested_model: str = "auto",
+    model_b64: Optional[str] = None,
+    saved_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     raw_df = load_sales_records(records)
     clean_df, prep_summary = preprocess_sales_series(raw_df)
     if clean_df.empty:
         raise ValueError(f"No historical sales data available for '{product_id}' to generate a forecast.")
 
-    # Train & persist if no saved model or if requested_model overrides or data grew
-    meta = load_model_metadata(product_id)
+    # Prefer durable PostgreSQL artifact if provided and up-to-date; otherwise train & return new artifact
+    meta = saved_meta or load_model_metadata(product_id)
+    trained_fresh = False
     if meta is None or meta["data_range"]["history_days"] != len(clean_df):
         meta = train_and_evaluate_product(product_id, records)
+        model_b64 = meta.get("model_b64")
+        trained_fresh = True
 
     feat_df, feature_cols = engineer_features(clean_df)
     is_cold_start = len(clean_df) < 14
 
     if is_cold_start or requested_model == "auto":
         active_model_name = meta["model_name"]
-        bundle = joblib.load(_artifact_path(product_id))
+        if model_b64:
+            bundle = _deserialize_bundle(model_b64)
+        elif _artifact_path(product_id).exists():
+            bundle = joblib.load(_artifact_path(product_id))
+        else:
+            meta = train_and_evaluate_product(product_id, records)
+            model_b64 = meta.get("model_b64")
+            trained_fresh = True
+            bundle = _deserialize_bundle(model_b64) if model_b64 else joblib.load(_artifact_path(product_id))
         model = bundle["model"]
     else:
         # Train requested model variant on full history if user explicitly picked one in UI

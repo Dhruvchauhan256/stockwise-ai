@@ -167,6 +167,20 @@ async function retrainBenchmarks(sql) {
     const meta = data.metadata;
     trainedProducts++;
 
+    if (meta && meta.model_b64) {
+      const { model_b64: modelB64, ...metaClean } = meta;
+      await sql`
+        INSERT INTO ml_artifacts (product_id, model_version, model_name, model_b64, metadata_json, updated_at)
+        VALUES (${p.id}, ${metaClean.model_version || 'v2.0-sklearn'}, ${metaClean.model_name}, ${modelB64}, ${JSON.stringify(metaClean)}, NOW())
+        ON CONFLICT (product_id) DO UPDATE SET
+          model_version = EXCLUDED.model_version,
+          model_name = EXCLUDED.model_name,
+          model_b64 = EXCLUDED.model_b64,
+          metadata_json = EXCLUDED.metadata_json,
+          updated_at = NOW()
+      `;
+    }
+
     const recent30 = series.slice(-30);
     const avgDemand = recent30.length
       ? Number((recent30.reduce((s, r) => s + Number(r.units_sold), 0) / recent30.length).toFixed(2))
@@ -266,9 +280,10 @@ async function ensureSchemaAndSeed(forceReset = false) {
         SELECT
           (SELECT COUNT(*)::int FROM document_sequences) AS seq_cnt,
           to_regclass('public.rate_limits') AS rl_tbl,
-          to_regclass('public.audit_logs') AS al_tbl
+          to_regclass('public.audit_logs') AS al_tbl,
+          to_regclass('public.ml_artifacts') AS ml_tbl
       `;
-      if (Number(fastCheck[0]?.seq_cnt || 0) >= 6 && fastCheck[0]?.rl_tbl && fastCheck[0]?.al_tbl) {
+      if (Number(fastCheck[0]?.seq_cnt || 0) >= 6 && fastCheck[0]?.rl_tbl && fastCheck[0]?.al_tbl && fastCheck[0]?.ml_tbl) {
         schemaInitialized = true;
         return sql;
       }
@@ -525,6 +540,16 @@ async function ensureSchemaAndSeed(forceReset = false) {
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )`;
   await getPool().query('CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs (created_at DESC)');
+
+  // 20. ml_artifacts (durable trained scikit-learn model persistence in PostgreSQL)
+  await sql`CREATE TABLE IF NOT EXISTS ml_artifacts (
+    product_id VARCHAR(64) PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+    model_version VARCHAR(64) NOT NULL DEFAULT 'v2.0-sklearn',
+    model_name VARCHAR(120) NOT NULL,
+    model_b64 TEXT NOT NULL,
+    metadata_json TEXT NOT NULL,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`;
 
   await sql`
     INSERT INTO document_sequences (doc_type, prefix, last_number) VALUES
