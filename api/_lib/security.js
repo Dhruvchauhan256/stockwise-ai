@@ -114,9 +114,11 @@ function setSessionCookie(res, user) {
 }
 
 function clearSessionCookie(res) {
+  const isProd = process.env.VERCEL === '1' || process.env.NODE_ENV === 'production';
+  const secureFlag = isProd ? '; Secure' : '';
   res.setHeader('Set-Cookie', [
-    `${COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`,
-    `${CSRF_COOKIE_NAME}=; Path=/; SameSite=Lax; Max-Age=0`
+    `${COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secureFlag}`,
+    `${CSRF_COOKIE_NAME}=; Path=/; SameSite=Lax; Max-Age=0${secureFlag}`
   ]);
 }
 

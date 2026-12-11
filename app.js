@@ -79,13 +79,13 @@ async function hydrateFromDatabase() {
           currentUser: data.user || state.currentUser,
           currentRole: data.user?.role || state.currentRole
         };
-        if (badge) badge.textContent = 'MySQL Connected • Authenticated Session';
+        if (badge) badge.textContent = 'Neon Postgres Connected • Authenticated Session';
         return true;
       } else {
         if (Array.isArray(data.demoUsers)) {
           state.users = data.demoUsers;
         }
-        if (badge) badge.textContent = 'MySQL Connected • Sign In Required';
+        if (badge) badge.textContent = 'Neon Postgres Connected • Sign In Required';
         return false;
       }
     } else {
@@ -153,6 +153,13 @@ function renderQuickDemoButtons() {
   const admin = state.users.find(u => u.role === 'admin') || state.users[0];
   const staff = state.users.find(u => u.role === 'staff');
   const mgr = state.users.find(u => u.role === 'manager');
+  const wrapper = container.closest('.border-top');
+  if (!admin && !staff && !mgr) {
+    container.innerHTML = '';
+    if (wrapper) wrapper.classList.add('d-none');
+    return;
+  }
+  if (wrapper) wrapper.classList.remove('d-none');
 
   let html = '';
   if (admin) {
